@@ -1,14 +1,262 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod database;
+mod monitor;
+
+use chrono::{DateTime, Local, Utc};
+use database::AppDatabase;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use uuid::Uuid;
+
+type Db = Arc<Mutex<AppDatabase>>;
+
+#[derive(Serialize)]
+struct Status {
+    paused: bool,
+    current_app: Option<String>,
+    current_started_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize)]
+struct AppTotal {
+    app_id: Uuid,
+    application_name: String,
+    executable_name: String,
+    total_secs: u64,
+    sessions: u32,
+}
+
+#[derive(Serialize)]
+struct UsageView {
+    id: Uuid,
+    application_name: String,
+    window_title: Option<String>,
+    started_at: DateTime<Utc>,
+    ended_at: DateTime<Utc>,
+    duration_secs: u64,
+}
+
+fn start_of_today_utc() -> DateTime<Utc> {
+    Local::now()
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|t| t.and_local_timezone(Local).earliest())
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc::now() - chrono::Duration::hours(24))
+}
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+fn status(db: State<'_, Db>, paused: State<'_, Arc<AtomicBool>>) -> Status {
+    let d = db.lock().unwrap();
+    let (current_app, current_started_at) = match &d.current {
+        Some(c) => (
+            d.apps.get(&c.app_id).map(|a| a.application_name.clone()),
+            Some(c.started_at),
+        ),
+        None => (None, None),
+    };
+    Status {
+        paused: paused.load(Ordering::Relaxed),
+        current_app,
+        current_started_at,
+    }
+}
+
+#[tauri::command]
+fn today_summary(db: State<'_, Db>) -> Vec<AppTotal> {
+    let d = db.lock().unwrap();
+    let start = start_of_today_utc();
+    let mut totals: HashMap<Uuid, (u64, u32)> = HashMap::new();
+
+    for r in d.app_usage.iter().filter(|r| r.started_at >= start) {
+        let e = totals.entry(r.app_id).or_insert((0, 0));
+        e.0 += r.duration_secs;
+        e.1 += 1;
+    }
+    // include the session that is still running
+    if let Some(c) = &d.current {
+        let secs = (Utc::now() - c.started_at.max(start)).num_seconds().max(0) as u64;
+        let e = totals.entry(c.app_id).or_insert((0, 0));
+        e.0 += secs;
+        e.1 += 1;
+    }
+
+    let mut out: Vec<AppTotal> = totals
+        .into_iter()
+        .filter_map(|(id, (secs, n))| {
+            d.apps.get(&id).map(|a| AppTotal {
+                app_id: id,
+                application_name: a.application_name.clone(),
+                executable_name: a.executable_name.clone(),
+                total_secs: secs,
+                sessions: n,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.total_secs.cmp(&a.total_secs));
+    out
+}
+
+#[tauri::command]
+fn recent_usage(db: State<'_, Db>, limit: Option<usize>) -> Vec<UsageView> {
+    let d = db.lock().unwrap();
+    d.app_usage
+        .iter()
+        .rev()
+        .take(limit.unwrap_or(30))
+        .map(|r| UsageView {
+            id: r.id,
+            application_name: d
+                .apps
+                .get(&r.app_id)
+                .map(|a| a.application_name.clone())
+                .unwrap_or_else(|| "Unknown app".into()),
+            window_title: r.window_title.clone(),
+            started_at: r.started_at,
+            ended_at: r.ended_at,
+            duration_secs: r.duration_secs,
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn set_paused(paused: bool, flag: State<'_, Arc<AtomicBool>>) {
+    flag.store(paused, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let launcher = app.autolaunch();
+    let result = if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    result.map_err(|e| e.to_string())
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open PersonaTrace", true, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", "Pause or resume tracking", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit and stop tracking", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &toggle, &quit])?;
+
+    TrayIconBuilder::new()
+        .icon(app.default_window_icon().unwrap().clone())
+        .tooltip("PersonaTrace is running")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main_window(app),
+            "toggle" => {
+                let flag = app.state::<Arc<AtomicBool>>();
+                let now_paused = !flag.load(Ordering::Relaxed);
+                flag.store(now_paused, Ordering::Relaxed);
+            }
+            "quit" => app.exit(0), // runs the Exit handler below, which saves the open session
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let db: Db = Arc::new(Mutex::new(AppDatabase::create_or_load_database()));
+    let device_id = database::load_or_create_device_id();
+    let paused = Arc::new(AtomicBool::new(false));
+
+    let monitor_db = Arc::clone(&db);
+    let monitor_paused = Arc::clone(&paused);
+    let exit_db = Arc::clone(&db);
+
     tauri::Builder::default()
+        // Must be registered first. A second launch stops here and wakes the first one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .manage(db)
+        .manage(paused)
+        .on_window_event(|window, event| {
+            // Closing the window hides it. Tracking keeps running in the tray.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .setup(move |app| {
+            build_tray(app.handle())?;
+
+            // The window starts hidden (see tauri.conf.json). Show it only for a normal
+            // launch, not when Windows started us at sign-in with --hidden.
+            if !std::env::args().any(|a| a == "--hidden") {
+                show_main_window(app.handle());
+            }
+
+            // Turn on start-at-sign-in the first time an installed build runs.
+            // The checkbox in the UI can switch it off, and we never re-enable it.
+            #[cfg(not(debug_assertions))]
+            if let Ok(dir) = app.path().app_config_dir() {
+                let marker = dir.join("autostart_initialized");
+                if !marker.exists() {
+                    let _ = app.autolaunch().enable();
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(&marker, "1");
+                }
+            }
+
+            monitor::start(monitor_db, device_id, monitor_paused);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            status,
+            today_summary,
+            recent_usage,
+            set_paused,
+            get_autostart,
+            set_autostart
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(move |_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Ok(mut d) = exit_db.lock() {
+                    d.close_current(device_id, Utc::now());
+                    d.rewrite_apps();
+                }
+            }
+        });
 }

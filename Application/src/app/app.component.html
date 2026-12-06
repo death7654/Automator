@@ -1,21 +1,93 @@
-<main class="container">
-  <h1>Welcome to Tauri + Angular!</h1>
+<main class="shell">
+  <header class="top">
+    <div>
+      <h1>PersonaTrace</h1>
+      <p class="sub">Everything recorded here stays on this computer. Closing this window keeps tracking running in the system tray.</p>
+    </div>
+    <button
+      class="switch"
+      role="switch"
+      [attr.aria-checked]="!status().paused"
+      (click)="togglePause()"
+    >
+      <span class="track"><span class="thumb"></span></span>
+      <span>{{ status().paused ? "Tracking paused" : "Tracking on" }}</span>
+    </button>
+  </header>
 
-  <div class="row">
-    <a href="https://tauri.app" target="_blank">
-      <img src="/assets/tauri.svg" class="logo tauri" alt="Tauri logo" />
-    </a>
-    <a href="https://angular.io" target="_blank">
-      <img src="/assets/angular.svg" class="logo angular" alt="Angular logo" />
-    </a>
+  <label class="check">
+    <input type="checkbox" [checked]="autostart()" (change)="toggleAutostart()" />
+    Start automatically when I sign in
+  </label>
+
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+
+  <section class="now" [class.paused]="status().paused" aria-live="polite">
+    @if (status().paused) {
+      <p class="now-label">Paused</p>
+      <p class="now-app">Nothing is being recorded</p>
+      <p class="now-note">Turn tracking back on to continue.</p>
+    } @else if (status().current_app) {
+      <p class="now-label">In focus now</p>
+      <p class="now-app">{{ status().current_app }}</p>
+      <p class="now-time">{{ fmtClock(elapsed()) }}</p>
+    } @else {
+      <p class="now-label">Waiting</p>
+      <p class="now-app">No window in focus</p>
+    }
+  </section>
+
+  <div class="columns">
+    <section aria-labelledby="today-h">
+      <div class="section-head">
+        <h2 id="today-h">Today</h2>
+        <span class="total">{{ fmtDuration(totalToday()) }} across {{ today().length }} apps</span>
+      </div>
+
+      @if (topToday().length === 0) {
+        <p class="empty">No activity yet today. Switch between a few apps and check back.</p>
+      } @else {
+        <ul class="bars">
+          @for (app of topToday(); track app.app_id) {
+            <li>
+              <div class="bar-row">
+                <span class="bar-name" [title]="app.executable_name">{{ app.application_name }}</span>
+                <span class="bar-value">{{ fmtDuration(app.total_secs) }}</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" [style.width.%]="barWidth(app.total_secs)"></div>
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section aria-labelledby="recent-h">
+      <div class="section-head">
+        <h2 id="recent-h">Recent sessions</h2>
+      </div>
+
+      @if (recent().length === 0) {
+        <p class="empty">Finished sessions appear here once you switch to another app.</p>
+      } @else {
+        <ul class="sessions">
+          @for (r of recent(); track r.id) {
+            <li>
+              <span class="s-time">{{ fmtTime(r.started_at) }}</span>
+              <span class="s-main">
+                <span class="s-app">{{ r.application_name }}</span>
+                @if (r.window_title) {
+                  <span class="s-title">{{ r.window_title }}</span>
+                }
+              </span>
+              <span class="s-dur">{{ fmtDuration(r.duration_secs) }}</span>
+            </li>
+          }
+        </ul>
+      }
+    </section>
   </div>
-  <p>Click on the logos to learn more about the frameworks</p>
-
-  <form class="row" (submit)="greet($event, greetInput.value)">
-    <input #greetInput id="greet-input" placeholder="Enter a name..." />
-    <button type="submit">Greet</button>
-  </form>
-  <p>{{ greetingMessage() }}</p>
-
-  <router-outlet />
 </main>
