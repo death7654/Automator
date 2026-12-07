@@ -36,6 +36,8 @@ export class AppComponent implements OnInit, OnDestroy {
   error = signal("");
   now = signal(Date.now());
   autostart = signal(false);
+  launching = signal<string | null>(null);
+  uuidInput = signal("");
 
   totalToday = computed(() => this.today().reduce((sum, a) => sum + a.total_secs, 0));
   topToday = computed(() => this.today().slice(0, 8));
@@ -93,6 +95,28 @@ export class AppComponent implements OnInit, OnDestroy {
     } catch (e) {
       this.error.set("Couldn't change the start-up setting: " + e);
     }
+  }
+
+  async launchApp(appId: string): Promise<void> {
+    this.launching.set(appId);
+    try {
+      await invoke("launch_app", { appId });
+      this.error.set("");
+    } catch (e) {
+      this.error.set("Couldn't launch app: " + e);
+    } finally {
+      setTimeout(() => this.launching.set(null), 1000);
+    }
+  }
+
+  onUuidInput(event: Event): void {
+    this.uuidInput.set((event.target as HTMLInputElement).value);
+  }
+
+  async launchByUuid(): Promise<void> {
+    const id = this.uuidInput().trim();
+    if (!id) return;
+    await this.launchApp(id);
   }
 
   barWidth(secs: number): number {

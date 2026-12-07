@@ -20,6 +20,25 @@
     Start automatically when I sign in
   </label>
 
+  <div class="launch-by-id">
+    <input
+      type="text"
+      placeholder="Paste app UUID"
+      [value]="uuidInput()"
+      (input)="onUuidInput($event)"
+      (keydown.enter)="launchByUuid()"
+      aria-label="App UUID"
+    />
+    <button
+      type="button"
+      class="launch-btn"
+      [disabled]="!uuidInput().trim() || launching() === uuidInput().trim()"
+      (click)="launchByUuid()"
+    >
+      Launch
+    </button>
+  </div>
+
   @if (error()) {
     <p class="error" role="alert">{{ error() }}</p>
   }
@@ -55,6 +74,15 @@
               <div class="bar-row">
                 <span class="bar-name" [title]="app.executable_name">{{ app.application_name }}</span>
                 <span class="bar-value">{{ fmtDuration(app.total_secs) }}</span>
+                <button
+                  type="button"
+                  class="launch-btn"
+                  [disabled]="launching() === app.app_id"
+                  (click)="launchApp(app.app_id)"
+                  [attr.aria-label]="'Launch ' + app.application_name"
+                >
+                  {{ launching() === app.app_id ? "Launching…" : "Launch" }}
+                </button>
               </div>
               <div class="bar-track">
                 <div class="bar-fill" [style.width.%]="barWidth(app.total_secs)"></div>

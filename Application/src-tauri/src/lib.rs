@@ -127,6 +127,23 @@ fn recent_usage(db: State<'_, Db>, limit: Option<usize>) -> Vec<UsageView> {
 }
 
 #[tauri::command]
+fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid)
+{
+    let d = db.lock().unwrap();
+    let app_hash = &d.apps;
+    let app = app_hash.get(&app_id);
+    let executable_app = match app
+    {
+        Some(app_info) => app_info.executable_path.clone().unwrap(),
+        _ => {return}
+    };
+
+    let empty_vec: Vec<String> = Vec::new();
+
+    let _ = execution::execute_relay(handle, &executable_app, empty_vec, false);
+}
+
+#[tauri::command]
 fn set_paused(paused: bool, flag: State<'_, Arc<AtomicBool>>) {
     flag.store(paused, Ordering::Relaxed);
 }
@@ -256,7 +273,8 @@ pub fn run() {
             recent_usage,
             set_paused,
             get_autostart,
-            set_autostart
+            set_autostart,
+            launch_app
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
