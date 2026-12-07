@@ -7,17 +7,32 @@ use std::fs::{self, OpenOptions};
 use std::path::Path;
 use uuid::Uuid;
 
+use crate::policy::is_title_redacted;
+
 const PATH: &str = "C:\\Automater_Database";
 const APP_USAGE_CSV_FILE: &str = "app_usage.csv";
 const APP_DATABASE: &str = "apps.csv";
 
 const APP_USAGE_HEADERS: [&str; 10] = [
-    "id", "device_id", "app_id", "window_title", "started_at",
-    "ended_at", "duration_secs", "active_secs", "tz_offset_min", "redacted",
+    "id",
+    "device_id",
+    "app_id",
+    "window_title",
+    "started_at",
+    "ended_at",
+    "duration_secs",
+    "active_secs",
+    "tz_offset_min",
+    "redacted",
 ];
 const APP_HEADERS: [&str; 7] = [
-    "app_id", "application_name", "executable_name", "executable_path",
-    "category", "first_seen", "last_seen",
+    "app_id",
+    "application_name",
+    "executable_name",
+    "executable_path",
+    "category",
+    "first_seen",
+    "last_seen",
 ];
 
 /// app_usage.csv
@@ -72,7 +87,9 @@ pub struct AppDatabase {
 }
 
 fn append_csv<T: Serialize>(file: &str, row: &T) -> Result<(), Box<dyn Error>> {
-    let f = OpenOptions::new().append(true).open(Path::new(PATH).join(file))?;
+    let f = OpenOptions::new()
+        .append(true)
+        .open(Path::new(PATH).join(file))?;
     let mut w = WriterBuilder::new().has_headers(false).from_writer(f);
     w.serialize(row)?;
     w.flush()?;
@@ -187,18 +204,35 @@ impl AppDatabase {
         let dur = (end - s.started_at).num_seconds();
         if dur < 1 {
             return; // ignore sub-second flickers
-        }
+        };
+
+        let hash_app_name = self.apps.get(&s.app_id);
+
+        let app_name = match hash_app_name
+        {
+            Some(name) => &name.executable_name,
+            _ => "Unavaliable"
+        };
+
+
+        let window_title_redacted = is_title_redacted(&app_name);
+        let window_title: Option<String> = if window_title_redacted {
+            Some(String::from("Redacted"))
+        } else {
+            s.title
+        };
+
         let row = AppRow {
             id: Uuid::new_v4(),
             device_id,
             app_id: s.app_id,
-            window_title: s.title,
+            window_title: window_title,
             started_at: s.started_at,
             ended_at: end,
             duration_secs: dur as u64,
             active_secs: dur as u64, // TODO: subtract idle time
             tz_offset_min: (Local::now().offset().local_minus_utc() / 60) as i16,
-            redacted: false,
+            redacted: window_title_redacted,
         };
         if let Err(e) = append_csv(APP_USAGE_CSV_FILE, &row) {
             println!("failed to save usage row: {}", e);
