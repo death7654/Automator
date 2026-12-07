@@ -1,5 +1,7 @@
 mod database;
 mod monitor;
+mod policy;
+mod execution;
 
 use chrono::{DateTime, Local, Utc};
 use database::AppDatabase;
@@ -155,7 +157,13 @@ fn show_main_window(app: &AppHandle) {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open PersonaTrace", true, None::<&str>)?;
-    let toggle = MenuItem::with_id(app, "toggle", "Pause or resume tracking", true, None::<&str>)?;
+    let toggle = MenuItem::with_id(
+        app,
+        "toggle",
+        "Pause or resume tracking",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit and stop tracking", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &toggle, &quit])?;
 
@@ -199,6 +207,7 @@ pub fn run() {
     let exit_db = Arc::clone(&db);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
         // Must be registered first. A second launch stops here and wakes the first one.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);

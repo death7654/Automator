@@ -7,30 +7,32 @@ use std::time::Duration;
 use uuid::Uuid;
 
 pub fn start(db: Arc<Mutex<AppDatabase>>, device_id: Uuid, paused: Arc<AtomicBool>) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
 
-        if paused.load(Ordering::Relaxed) {
-            // Close the open session so paused time is never recorded
-            if let Ok(mut d) = db.lock() {
-                d.close_current(device_id, Utc::now());
+            if paused.load(Ordering::Relaxed) {
+                // Close the open session so paused time is never recorded
+                if let Ok(mut d) = db.lock() {
+                    d.close_current(device_id, Utc::now());
+                }
+                continue;
             }
-            continue;
-        }
 
-        let win = get_active_window().ok().map(|w| WindowInfo {
-            app_name: w.app_name,
-            exe_name: w
-                .process_path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            exe_path: w.process_path.to_string_lossy().into_owned(),
-            title: w.title,
-        });
+            let win = get_active_window().ok().map(|w| WindowInfo {
+                app_name: w.app_name,
+                exe_name: w
+                    .process_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                exe_path: w.process_path.to_string_lossy().into_owned(),
+                title: w.title,
+            });
 
-        if let Ok(mut d) = db.lock() {
-            d.tick(device_id, win, Utc::now());
+            if let Ok(mut d) = db.lock() {
+                d.tick(device_id, win, Utc::now());
+            }
         }
     });
 }
