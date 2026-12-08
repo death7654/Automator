@@ -1,7 +1,8 @@
 mod database;
+mod execution;
+mod idle;
 mod monitor;
 mod policy;
-mod execution;
 
 use chrono::{DateTime, Local, Utc};
 use database::AppDatabase;
@@ -127,15 +128,13 @@ fn recent_usage(db: State<'_, Db>, limit: Option<usize>) -> Vec<UsageView> {
 }
 
 #[tauri::command]
-fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid)
-{
+fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) {
     let d = db.lock().unwrap();
     let app_hash = &d.apps;
     let app = app_hash.get(&app_id);
-    let executable_app = match app
-    {
+    let executable_app = match app {
         Some(app_info) => app_info.executable_path.clone().unwrap(),
-        _ => {return}
+        _ => return,
     };
 
     let empty_vec: Vec<String> = Vec::new();

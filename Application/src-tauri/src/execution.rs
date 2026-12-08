@@ -1,7 +1,6 @@
 //execute shell commands
+use crate::policy::{Tier, is_execution_enabled};
 use tauri_plugin_shell::ShellExt;
-use crate::policy::{is_execution_enabled, Tier};
-
 
 pub async fn execute(
     app: &tauri::AppHandle,
@@ -40,18 +39,14 @@ pub fn execute_relay(
 ) -> String {
     let can_be_executed = is_execution_enabled(wanted_program);
     let output;
-    if can_be_executed == Tier::Allowed
-    {
-        output =
-        tauri::async_runtime::block_on(async { execute(&handle, wanted_program, arguments, reply).await });
-    }
-    else if can_be_executed == Tier::ConfirmEachTime
-    {
+    if can_be_executed == Tier::Allowed {
+        output = tauri::async_runtime::block_on(async {
+            execute(&handle, wanted_program, arguments, reply).await
+        });
+    } else if can_be_executed == Tier::ConfirmEachTime {
         // confirmation block
         output = Ok(String::from("TODO"));
-    }
-    else
-    {
+    } else {
         output = Ok(String::from("Denied"));
     }
 

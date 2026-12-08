@@ -1,4 +1,5 @@
 use crate::database::{AppDatabase, WindowInfo};
+use crate::idle::idle_seconds;
 use active_win_pos_rs::get_active_window;
 use chrono::Utc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,7 +32,7 @@ pub fn start(db: Arc<Mutex<AppDatabase>>, device_id: Uuid, paused: Arc<AtomicBoo
             });
 
             if let Ok(mut d) = db.lock() {
-                d.tick(device_id, win, Utc::now());
+                d.tick(device_id, win, Utc::now(), idle_seconds());
             }
         }
     });

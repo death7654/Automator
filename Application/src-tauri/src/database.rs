@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -12,6 +13,10 @@ use crate::policy::is_title_redacted;
 const PATH: &str = "C:\\Automater_Database";
 const APP_USAGE_CSV_FILE: &str = "app_usage.csv";
 const APP_DATABASE: &str = "apps.csv";
+const ERROR_LOGS: &str = "errors.log";
+
+/// Seconds without keyboard or mouse input before time stops counting as active.
+const IDLE_THRESHOLD_SECS: u64 = 60;
 
 const APP_USAGE_HEADERS: [&str; 10] = [
     "id",
@@ -77,6 +82,7 @@ pub struct Session {
     pub title: Option<String>,
     pub started_at: DateTime<Utc>,
     pub last_tick: DateTime<Utc>,
+    pub active_secs: u64,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -103,6 +109,23 @@ fn create_with_header(path: &Path, headers: &[&str]) {
     }
 }
 
+fn log_error(e: &str) {
+    let file_path = Path::new(PATH).join(ERROR_LOGS);
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file_path);
+
+    match file {
+        Ok(mut f) => {
+            let _ = writeln!(f, "{}, {}", Utc::now(), e);
+        }
+        Err(e) => {
+            eprintln!("Error, {e}");
+        }
+    }
+}
+
 impl AppDatabase {
     pub fn create_or_load_database() -> Self {
         let mut database = Self::default();
@@ -116,13 +139,18 @@ impl AppDatabase {
                         Ok(info) => {
                             database.apps.insert(info.app_id, info);
                         }
-                        Err(e) => println!("Error reading app row: {}", e),
+                        Err(e) => {
+                            println!("Error reading app row: {}", e);
+                            log_error(&e.to_string());
+                        }
                     }
                 }
             }
-            Err(_) => {
+            Err(e) => {
                 println!("apps file not found. Creating....");
                 create_with_header(&directory.join(APP_DATABASE), &APP_HEADERS);
+                let msg = "Cannot Find App Session File. Creating File... Error Msg: ".to_owned() + &e.to_string();
+                log_error(&msg);
             }
         }
 
@@ -131,13 +159,19 @@ impl AppDatabase {
                 for result in rdr.deserialize::<AppRow>() {
                     match result {
                         Ok(row) => database.app_usage.push(row),
-                        Err(e) => println!("Error reading app usage row: {}", e),
+                        Err(e) => {
+                            println!("Error reading app usage row: {}", e);
+                            let msg = "Error Reading App Usage Rows: ".to_owned() + &e.to_string();
+                            log_error(&msg);
+                        },
                     }
                 }
             }
-            Err(_) => {
+            Err(e) => {
                 println!("app usage file not found. Creating....");
                 create_with_header(&directory.join(APP_USAGE_CSV_FILE), &APP_USAGE_HEADERS);
+                let msg = "Cannot Find App Usage File. Creating File... Error Msg: ".to_owned() + &e.to_string();
+                log_error(&msg);
             }
         }
 
@@ -161,13 +195,22 @@ impl AppDatabase {
         let id = info.app_id;
         if let Err(e) = append_csv(APP_DATABASE, &info) {
             println!("failed to save app: {}", e);
+            let msg = "Failed to save APP: ".to_owned() + &e.to_string();
+            log_error(&msg);
         }
         self.apps.insert(id, info);
         id
     }
 
-    /// Call once per second with the current foreground window (None if there isn't one).
-    pub fn tick(&mut self, device_id: Uuid, win: Option<WindowInfo>, now: DateTime<Utc>) {
+    /// Call once per second with the current foreground window (None if there isn't one)
+    /// and the seconds since the last keyboard or mouse input.
+    pub fn tick(
+        &mut self,
+        device_id: Uuid,
+        win: Option<WindowInfo>,
+        now: DateTime<Utc>,
+        idle_secs: u64,
+    ) {
         // Sleep/lock gap: end the session at the last tick we saw
         if let Some(last) = self.current.as_ref().map(|c| c.last_tick) {
             if (now - last).num_seconds() > 10 {
@@ -179,9 +222,14 @@ impl AppDatabase {
             .as_ref()
             .map(|w| self.get_or_add_app(&w.app_name, &w.exe_name, &w.exe_path, now));
 
-        // Same app still focused: extend the session
+        // Same app still focused: extend the session, counting active time only
+        // while the user has recently touched the keyboard or mouse
         if let (Some(c), Some(id)) = (self.current.as_mut(), app_id) {
             if c.app_id == id {
+                let dt = (now - c.last_tick).num_seconds().max(0) as u64;
+                if idle_secs < IDLE_THRESHOLD_SECS {
+                    c.active_secs += dt;
+                }
                 c.last_tick = now;
                 return;
             }
@@ -195,27 +243,26 @@ impl AppDatabase {
                 title: Some(w.title),
                 started_at: now,
                 last_tick: now,
+                active_secs: 0,
             });
         }
     }
 
     pub fn close_current(&mut self, device_id: Uuid, end: DateTime<Utc>) {
         let Some(s) = self.current.take() else { return };
+
         let dur = (end - s.started_at).num_seconds();
         if dur < 1 {
             return; // ignore sub-second flickers
+        }
+        let dur = dur as u64;
+
+        // Look up the executable name to decide whether the title must be hidden
+        let window_title_redacted = match self.apps.get(&s.app_id) {
+            Some(info) => is_title_redacted(&info.executable_name),
+            None => false,
         };
 
-        let hash_app_name = self.apps.get(&s.app_id);
-
-        let app_name = match hash_app_name
-        {
-            Some(name) => &name.executable_name,
-            _ => "Unavaliable"
-        };
-
-
-        let window_title_redacted = is_title_redacted(&app_name);
         let window_title: Option<String> = if window_title_redacted {
             Some(String::from("Redacted"))
         } else {
@@ -226,16 +273,19 @@ impl AppDatabase {
             id: Uuid::new_v4(),
             device_id,
             app_id: s.app_id,
-            window_title: window_title,
+            window_title,
             started_at: s.started_at,
             ended_at: end,
-            duration_secs: dur as u64,
-            active_secs: dur as u64, // TODO: subtract idle time
+            duration_secs: dur,
+            active_secs: s.active_secs.min(dur), // can never exceed the session length
             tz_offset_min: (Local::now().offset().local_minus_utc() / 60) as i16,
             redacted: window_title_redacted,
         };
+
         if let Err(e) = append_csv(APP_USAGE_CSV_FILE, &row) {
             println!("failed to save usage row: {}", e);
+            let msg = "Failed to save usage row: ".to_owned() + &e.to_string();
+            log_error(&msg);
         }
         self.app_usage.push(row);
     }
