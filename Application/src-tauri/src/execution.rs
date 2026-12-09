@@ -9,26 +9,31 @@ pub async fn execute(
     reply: bool,
 ) -> Result<String, String> {
     let shell = app.shell();
+    let command = shell.command(program).args(arguments);
 
-    let output = shell.command(program).args(arguments).output().await;
+    // Fire-and-forget: start the program and return right away
+    if !reply {
+        let (mut rx, _child) = command
+            .spawn()
+            .map_err(|e| format!("Shell command error: {}", e))?;
 
-    if reply {
-        match output {
-            Ok(out) => {
-                if out.status.success() {
-                    return Ok(String::from_utf8(out.stdout)
-                        .unwrap_or_else(|_| "execute_failure: invalid utf8".to_string()));
-                } else {
-                    return Err(String::from_utf8(out.stderr).unwrap_or_else(|_| "N/A".to_string()));
-                }
-            }
-            Err(e) => {
-                return Err(format!("Shell command error: {}", e));
-            }
-        }
+        tauri::async_runtime::spawn(async move { while rx.recv().await.is_some() {} });
+
+        return Ok(String::new());
     }
 
-    Ok(String::new())
+    // Wait for the program to finish and return what it printed
+    match command.output().await {
+        Ok(out) => {
+            if out.status.success() {
+                Ok(String::from_utf8(out.stdout)
+                    .unwrap_or_else(|_| "execute_failure: invalid utf8".to_string()))
+            } else {
+                Err(String::from_utf8(out.stderr).unwrap_or_else(|_| "N/A".to_string()))
+            }
+        }
+        Err(e) => Err(format!("Shell command error: {}", e)),
+    }
 }
 
 pub fn execute_relay(
