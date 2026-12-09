@@ -149,7 +149,8 @@ impl AppDatabase {
             Err(e) => {
                 println!("apps file not found. Creating....");
                 create_with_header(&directory.join(APP_DATABASE), &APP_HEADERS);
-                let msg = "Cannot Find App Session File. Creating File... Error Msg: ".to_owned() + &e.to_string();
+                let msg = "Cannot Find App Session File. Creating File... Error Msg: ".to_owned()
+                    + &e.to_string();
                 log_error(&msg);
             }
         }
@@ -163,14 +164,15 @@ impl AppDatabase {
                             println!("Error reading app usage row: {}", e);
                             let msg = "Error Reading App Usage Rows: ".to_owned() + &e.to_string();
                             log_error(&msg);
-                        },
+                        }
                     }
                 }
             }
             Err(e) => {
                 println!("app usage file not found. Creating....");
                 create_with_header(&directory.join(APP_USAGE_CSV_FILE), &APP_USAGE_HEADERS);
-                let msg = "Cannot Find App Usage File. Creating File... Error Msg: ".to_owned() + &e.to_string();
+                let msg = "Cannot Find App Usage File. Creating File... Error Msg: ".to_owned()
+                    + &e.to_string();
                 log_error(&msg);
             }
         }

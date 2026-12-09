@@ -4,10 +4,15 @@ use active_win_pos_rs::get_active_window;
 use chrono::Utc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub fn start(db: Arc<Mutex<AppDatabase>>, device_id: Uuid, paused: Arc<AtomicBool>) {
+pub fn start(
+    db: Arc<Mutex<AppDatabase>>,
+    device_id: Uuid,
+    paused: Arc<AtomicBool>,
+    counter: Arc<Mutex<Instant>>,
+) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -33,6 +38,22 @@ pub fn start(db: Arc<Mutex<AppDatabase>>, device_id: Uuid, paused: Arc<AtomicBoo
 
             if let Ok(mut d) = db.lock() {
                 d.tick(device_id, win, Utc::now(), idle_seconds());
+            }
+
+            let should_rewrite = {
+                let mut last = counter.lock().unwrap();
+                if last.elapsed() >= Duration::from_secs(10) {
+                    *last = Instant::now();
+                    true
+                } else {
+                    false
+                }
+            };
+
+            if should_rewrite {
+                if let Ok(d) = db.lock() {
+                    d.rewrite_apps();
+                }
             }
         }
     });

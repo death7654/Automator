@@ -8,8 +8,9 @@ use chrono::{DateTime, Local, Utc};
 use database::AppDatabase;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State};
@@ -130,12 +131,12 @@ fn recent_usage(db: State<'_, Db>, limit: Option<usize>) -> Vec<UsageView> {
 #[tauri::command]
 fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) {
     let executable_app = {
-    let d = db.lock().unwrap();
-    match d.apps.get(&app_id).and_then(|a| a.executable_path.clone()) {
-        Some(p) => p,
-        None => return,
-    }
-};
+        let d = db.lock().unwrap();
+        match d.apps.get(&app_id).and_then(|a| a.executable_path.clone()) {
+            Some(p) => p,
+            None => return,
+        }
+    };
 
     let empty_vec: Vec<String> = Vec::new();
 
@@ -217,6 +218,7 @@ pub fn run() {
     let db: Db = Arc::new(Mutex::new(AppDatabase::create_or_load_database()));
     let device_id = database::load_or_create_device_id();
     let paused = Arc::new(AtomicBool::new(false));
+    let last_rewrite = Arc::new(Mutex::new(Instant::now()));
 
     let monitor_db = Arc::clone(&db);
     let monitor_paused = Arc::clone(&paused);
@@ -263,7 +265,7 @@ pub fn run() {
                 }
             }
 
-            monitor::start(monitor_db, device_id, monitor_paused);
+            monitor::start(monitor_db, device_id, monitor_paused, last_rewrite);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
