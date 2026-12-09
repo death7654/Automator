@@ -6,7 +6,7 @@ mod monitor;
 mod policy;
 
 use chrono::{DateTime, Local, Utc};
-use database::AppDatabase;
+use database::{AppDatabase, AppInfo};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -39,6 +39,7 @@ struct AppTotal {
 #[derive(Serialize)]
 struct UsageView {
     id: Uuid,
+    app_id: Uuid,
     application_name: String,
     window_title: Option<String>,
     started_at: DateTime<Utc>,
@@ -116,6 +117,7 @@ fn recent_usage(db: State<'_, Db>, limit: Option<usize>) -> Vec<UsageView> {
         .take(limit.unwrap_or(30))
         .map(|r| UsageView {
             id: r.id,
+            app_id: r.app_id,
             application_name: d
                 .apps
                 .get(&r.app_id)
@@ -130,18 +132,32 @@ fn recent_usage(db: State<'_, Db>, limit: Option<usize>) -> Vec<UsageView> {
 }
 
 #[tauri::command]
-fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) {
-    let executable_app = {
+fn list_apps(db: State<'_, Db>) -> Vec<AppInfo> {
+    db.lock().unwrap().apps.values().cloned().collect()
+}
+
+#[tauri::command]
+fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) -> Result<(), String> {
+    // copy what we need and release the lock before launching
+    let (path, name) = {
         let d = db.lock().unwrap();
-        match d.apps.get(&app_id).and_then(|a| a.executable_path.clone()) {
-            Some(p) => p,
-            None => return,
-        }
+        let app = d.apps.get(&app_id).ok_or("Unknown app")?;
+        (
+            app.executable_path.clone().ok_or("This app has no saved path")?,
+            app.application_name.clone(),
+        )
     };
 
-    let empty_vec: Vec<String> = Vec::new();
+    match policy::is_execution_enabled(&path) {
+        policy::Tier::Never => return Err(format!("{} is on the blocked list", name)),
+        policy::Tier::ConfirmEachTime => {
+            return Err(format!("{} needs confirmation, which isn't built yet", name))
+        }
+        policy::Tier::Allowed => {}
+    }
 
-    let _ = execution::execute_relay(handle, &executable_app, empty_vec, false);
+    let _ = execution::execute_relay(handle, &path, Vec::new(), false);
+    Ok(())
 }
 
 #[tauri::command]
@@ -287,6 +303,7 @@ pub fn run() {
             get_autostart,
             set_autostart,
             launch_app,
+            list_apps,
             export_data
         ])
         .build(tauri::generate_context!())

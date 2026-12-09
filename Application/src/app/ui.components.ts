@@ -1,0 +1,115 @@
+import { Component, computed, input } from "@angular/core";
+
+const ICONS: Record<string, string> = {
+  predictions: "M13 2 4 14h7l-1 8 9-12h-7z",
+  patterns: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  workspaces: "M12 3 3 8l9 5 9-5zM3 13l9 5 9-5",
+  rules: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9c0 6-12 3-12 6",
+  activity: "M3 12h4l3-8 4 16 3-8h4",
+  settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4",
+  search: "M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM21 21l-4.3-4.3",
+  play: "M7 4v16l13-8z",
+  pause: "M8 5v14M16 5v14",
+  check: "M5 12.5l4.5 4.5L19 7",
+  plus: "M12 5v14M5 12h14",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  moon: "M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  open: "M7 17 17 7M8 7h9v9",
+  close: "M6 6l12 12M18 6 6 18",
+  download: "M12 4v11M7 11l5 5 5-5M5 20h14",
+  app: "M3 5h18v14H3zM3 9h18",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  bolt: "M13 2 4 14h7l-1 8 9-12h-7z",
+};
+
+@Component({
+  selector: "app-icon",
+  template: `<svg viewBox="0 0 24 24" [attr.width]="size()" [attr.height]="size()" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path [attr.d]="path()" /></svg>`,
+  styles: [":host{display:inline-flex;line-height:0}"],
+})
+export class AppIconComponent {
+  name = input.required<string>();
+  size = input(16);
+  path = computed(() => ICONS[this.name()] ?? "");
+}
+
+const BRANDS: [string, string, string][] = [
+  ["code", "#2a9df4", "#0b5a9b"],
+  ["terminal", "#3b3b44", "#1b1b20"],
+  ["powershell", "#2f6bd6", "#16357a"],
+  ["chrome", "#f2994a", "#c7382b"],
+  ["edge", "#2fc3a6", "#1d6fb8"],
+  ["firefox", "#ff9f43", "#d6401f"],
+  ["figma", "#a259ff", "#5b2bd1"],
+  ["slack", "#7a2a82", "#3a0f40"],
+  ["notion", "#3a3a40", "#15151a"],
+  ["spotify", "#25d366", "#0f8a3c"],
+  ["zoom", "#3b9bff", "#1560d4"],
+  ["obsidian", "#9d6cf5", "#5a2fc0"],
+  ["teams", "#6f74dd", "#3c40a8"],
+  ["outlook", "#2b8be0", "#0a4f9e"],
+  ["discord", "#6d7bff", "#3b46c9"],
+  ["explorer", "#f7c548", "#c98a12"],
+  ["notepad", "#4cb4f7", "#1d76c4"],
+];
+
+@Component({
+  selector: "app-glyph",
+  template: `<span class="g" [style.width.px]="size()" [style.height.px]="size()" [style.background]="bg()" [style.border-radius.px]="size() * 0.28" [style.font-size.px]="size() * 0.5">{{ initial() }}</span>`,
+  styles: [
+    ".g{display:inline-grid;place-items:center;flex:none;color:#fff;font-weight:700;letter-spacing:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 1px 2px rgba(0,0,0,.4)}",
+    ":host{display:inline-flex;line-height:0}",
+  ],
+})
+export class AppGlyphComponent {
+  name = input.required<string>();
+  size = input(24);
+  initial = computed(() => (this.name().trim()[0] ?? "?").toUpperCase());
+  bg = computed(() => {
+    const n = this.name().toLowerCase();
+    const hit = BRANDS.find((b) => n.includes(b[0]));
+    if (hit) return `linear-gradient(145deg, ${hit[1]}, ${hit[2]})`;
+    let h = 0;
+    for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360;
+    return `linear-gradient(145deg, hsl(${h} 55% 55%), hsl(${h} 60% 36%))`;
+  });
+}
+
+interface Pane {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+@Component({
+  selector: "app-blueprint",
+  imports: [AppGlyphComponent],
+  template: `<div class="bp" role="img" [attr.aria-label]="'Window layout: ' + layout()">
+    @for (p of panes(); track $index) {
+      <div class="slot" [style.left.%]="p.x" [style.top.%]="p.y" [style.width.%]="p.w" [style.height.%]="p.h">
+        <div class="pane"><app-glyph [name]="names()[$index] ?? '?'" [size]="compact() ? 14 : 22" /></div>
+      </div>
+    }
+  </div>`,
+  styles: [
+    ".bp{position:relative;aspect-ratio:16/10;width:100%;border-radius:10px;background:#0c0c0f;border:1px solid rgba(255,255,255,.08);overflow:hidden}",
+    ".slot{position:absolute;padding:3px;box-sizing:border-box}",
+    ".pane{width:100%;height:100%;display:grid;place-items:center;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}",
+  ],
+})
+export class BlueprintComponent {
+  layout = input<string>("main-side");
+  names = input<string[]>([]);
+  compact = input(false);
+  panes = computed<Pane[]>(() => {
+    const n = Math.max(1, Math.min(this.names().length, 3));
+    const full: Pane = { x: 0, y: 0, w: 100, h: 100 };
+    const l = this.layout();
+    if (n === 1 || l === "full") return [full];
+    if (l === "split") return n === 2 ? [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 100 }] : [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 50 }, { x: 50, y: 50, w: 50, h: 50 }];
+    if (l === "tri") return n === 2 ? [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 100 }] : [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 50 }, { x: 50, y: 50, w: 50, h: 50 }];
+    return n === 2 ? [{ x: 0, y: 0, w: 65, h: 100 }, { x: 65, y: 0, w: 35, h: 100 }] : [{ x: 0, y: 0, w: 65, h: 100 }, { x: 65, y: 0, w: 35, h: 50 }, { x: 65, y: 50, w: 35, h: 50 }];
+  });
+}

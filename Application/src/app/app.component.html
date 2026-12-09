@@ -1,121 +1,574 @@
-<main class="shell">
-  <header class="top">
-    <div>
-      <h1>PersonaTrace</h1>
-      <p class="sub">Everything recorded here stays on this computer. Closing this window keeps tracking running in the system tray.</p>
+<div class="shell">
+  <header class="titlebar">
+    <div class="crumbs">
+      <span class="crumb-root">PersonaTrace</span>
+      <span class="sep">/</span>
+      <span class="crumb-here">{{ tabTitle() }}</span>
+      @if (engine.demo()) {
+        <span class="chip amber">Sample data</span>
+      }
     </div>
-    <button
-      class="switch"
-      role="switch"
-      [attr.aria-checked]="!status().paused"
-      (click)="togglePause()"
-    >
-      <span class="track"><span class="thumb"></span></span>
-      <span>{{ status().paused ? "Tracking paused" : "Tracking on" }}</span>
-    </button>
+    <div class="title-actions">
+      <button type="button" class="kbd-btn" (click)="openPalette()">
+        <app-icon name="search" [size]="14" />
+        <span>Quick actions</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+      <button
+        type="button"
+        class="switch"
+        role="switch"
+        [attr.aria-checked]="!engine.status().paused"
+        [title]="engine.status().paused ? 'Resume tracking' : 'Pause tracking'"
+        (click)="engine.togglePause()"
+      >
+        <span class="switch-label">{{ engine.status().paused ? "Paused" : "Tracking" }}</span>
+        <span class="track"><span class="thumb"></span></span>
+      </button>
+    </div>
   </header>
 
-  <label class="check">
-    <input type="checkbox" [checked]="autostart()" (change)="toggleAutostart()" />
-    Start automatically when I sign in
-  </label>
+  <div class="body">
+    <aside class="side">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+          <defs>
+            <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#6366f1" />
+              <stop offset="1" stop-color="#8b5cf6" />
+            </linearGradient>
+          </defs>
+          <rect width="32" height="32" rx="9" fill="url(#brandGrad)" />
+          <path d="M5 17h4l3-8 4 14 3-9 2 3h6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div class="brand-text">
+          <span class="wordmark">PersonaTrace</span>
+          <span class="engine" [class.off]="engine.status().paused">
+            <span class="live-dot"></span>
+            {{ engine.status().paused ? "Engine: paused" : engine.sessions().length < 20 ? "Engine: learning" : "Engine: active" }}
+          </span>
+        </div>
+      </div>
 
-  <div class="launch-by-id">
-    <input
-      type="text"
-      placeholder="Paste app UUID"
-      [value]="uuidInput()"
-      (input)="onUuidInput($event)"
-      (keydown.enter)="launchByUuid()"
-      aria-label="App UUID"
-    />
-    <button
-      type="button"
-      class="launch-btn"
-      [disabled]="!uuidInput().trim() || launching() === uuidInput().trim()"
-      (click)="launchByUuid()"
-    >
-      Launch
-    </button>
+      <nav class="nav" aria-label="Views">
+        @for (n of nav(); track n.tab) {
+          <button type="button" class="nav-item" [class.on]="engine.activeTab() === n.tab" [attr.aria-current]="engine.activeTab() === n.tab ? 'page' : null" (click)="engine.go(n.tab)">
+            <app-icon [name]="n.icon" [size]="16" />
+            <span class="nav-label">{{ n.label }}</span>
+            @if (n.badge) {
+              <span class="count">{{ n.badge }}</span>
+            }
+          </button>
+        }
+      </nav>
+
+      <div class="side-bottom">
+        <button type="button" class="nav-item" [class.on]="engine.activeTab() === 'settings'" (click)="engine.go('settings')">
+          <app-icon name="settings" [size]="16" />
+          <span class="nav-label">Settings</span>
+        </button>
+
+        <div class="telemetry">
+          <p class="tele-title">Live context</p>
+          <dl>
+            <div><dt>Time</dt><dd class="mono">{{ engine.simHour() === null ? clockLabel() : "Simulating " + fmtHour(engine.simHour()!) }}</dd></div>
+            <div><dt>In focus</dt><dd>{{ engine.status().paused ? "Paused" : (engine.status().current_app ?? "None") }}</dd></div>
+            <div><dt>Tracked today</dt><dd class="mono">{{ fmtDuration(engine.totalToday()) }}</dd></div>
+            <div><dt>Apps today</dt><dd class="mono">{{ engine.today().length }}</dd></div>
+          </dl>
+          <div class="eq" [class.still]="engine.status().paused" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="stage">
+      @if (engine.offline() && !engine.demo()) {
+        <p class="notice" role="alert">
+          The collector isn't responding. Open PersonaTrace from its own window, or run <code>npm run tauri dev</code>, instead of a browser tab.
+        </p>
+      }
+
+      @switch (engine.activeTab()) {
+        @case ("predictions") {
+          <div class="ctxbar" role="group" aria-label="Time of day">
+            <button type="button" class="seg" [class.on]="engine.simHour() === null" (click)="engine.simHour.set(null)">
+              <span class="live-dot"></span>Now <span class="mono dim">{{ clockLabel() }}</span>
+            </button>
+            @for (p of simPresets; track p.hour) {
+              <button type="button" class="seg" [class.on]="engine.simHour() === p.hour" (click)="engine.simHour.set(p.hour)">
+                <span class="mono">{{ p.time }}</span> <span class="dim">{{ p.label }}</span>
+              </button>
+            }
+          </div>
+          <p class="hint">Preview how predictions shift through the day using your own history.</p>
+
+          @if (engine.hero(); as h) {
+            <section class="hero">
+              <div class="hero-main">
+                <div class="hero-top">
+                  <span class="badge">Top prediction</span>
+                  <span class="thresh" [class.ok]="engine.eligible()">
+                    {{ engine.eligible() ? "Above your " + h.ws.threshold + "% suggestion threshold" : "Below your " + h.ws.threshold + "% suggestion threshold" }}
+                  </span>
+                </div>
+                <div class="hero-title">
+                  <div class="ring">
+                    <svg viewBox="0 0 80 80" width="84" height="84" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0" stop-color="#6366f1" />
+                          <stop offset="1" stop-color="#8b5cf6" />
+                        </linearGradient>
+                      </defs>
+                      <circle cx="40" cy="40" r="34" class="ring-bg" />
+                      <circle cx="40" cy="40" r="34" class="ring-fg" stroke-dasharray="213.6" [style.stroke-dashoffset]="ringOffset(h.confidence)" />
+                    </svg>
+                    <span class="ring-num mono">{{ h.confidence }}<small>%</small></span>
+                  </div>
+                  <div>
+                    <h1>{{ h.ws.name }}</h1>
+                    <p class="explain">{{ explain(h) }}</p>
+                  </div>
+                </div>
+                <div class="pills">
+                  @for (r of h.reasons; track r.text) {
+                    <span class="pill"><app-icon [name]="r.icon" [size]="12" />{{ r.text }}</span>
+                  }
+                </div>
+                <div class="stack">
+                  @for (a of h.apps; track a.app_id) {
+                    <span class="app-chip"><app-glyph [name]="a.name" [size]="20" />{{ a.name }}</span>
+                  }
+                </div>
+              </div>
+              <div class="hero-side">
+                <app-blueprint [layout]="h.ws.layout" [names]="names(h)" />
+                <button type="button" class="cta" [disabled]="isLaunching()" (click)="engine.runWorkspace(h.ws)">
+                  <app-icon name="play" [size]="14" />
+                  Launch workspace
+                  <kbd>Ctrl ⏎</kbd>
+                </button>
+                <button type="button" class="ghost" (click)="engine.snooze(h.ws.id)"><app-icon name="moon" [size]="14" />Snooze 1h</button>
+              </div>
+            </section>
+
+            @if (engine.launch().state !== "idle") {
+              <section class="drawer" aria-live="polite">
+                <div class="drawer-head">
+                  <span>{{ engine.launch().state === "done" ? "Workspace ready" : "Launching " + engine.launch().wsName }}</span>
+                  <span class="mono dim">{{ engine.launch().progress }}%</span>
+                </div>
+                <div class="progress"><div class="progress-fill" [style.width.%]="engine.launch().progress"></div></div>
+                <ol class="steps">
+                  @for (s of engine.launch().steps; track $index) {
+                    <li [class]="s.status">
+                      <span class="step-ic">
+                        @if (s.status === "done") {
+                          <app-icon name="check" [size]="12" />
+                        } @else if (s.status === "error") {
+                          <app-icon name="close" [size]="12" />
+                        } @else if (s.status === "running") {
+                          <span class="spin"></span>
+                        }
+                      </span>
+                      {{ s.label }}
+                    </li>
+                  }
+                </ol>
+                @if (engine.launch().state === "done") {
+                  <button type="button" class="ghost" (click)="engine.resetLaunch()">Reset</button>
+                }
+              </section>
+            }
+
+            @if (engine.secondary().length) {
+              <h2 class="section">Also likely</h2>
+              <div class="grid">
+                @for (r of engine.secondary(); track r.ws.id) {
+                  <article class="card">
+                    <div class="card-top">
+                      <span class="mono conf">{{ r.confidence }}%</span>
+                      <span class="dim small">{{ r.reasons[0].text }}</span>
+                    </div>
+                    <div class="meter"><div class="meter-fill" [style.width.%]="r.confidence"></div></div>
+                    <h3>{{ r.ws.name }}</h3>
+                    <app-blueprint [layout]="r.ws.layout" [names]="names(r)" [compact]="true" />
+                    <div class="card-foot">
+                      <span class="glyphs">
+                        @for (a of r.apps; track a.app_id) {
+                          <app-glyph [name]="a.name" [size]="20" />
+                        }
+                      </span>
+                      <button type="button" class="ghost sm" [disabled]="isLaunching()" (click)="engine.runWorkspace(r.ws)">Launch now</button>
+                    </div>
+                  </article>
+                }
+              </div>
+            }
+          } @else {
+            <section class="empty-state">
+              <h1>{{ engine.workspaces().length ? "Everything is snoozed" : "No workspaces yet" }}</h1>
+              <p>
+                {{
+                  engine.workspaces().length
+                    ? "Predictions return when a snooze ends."
+                    : "A workspace is a set of apps you open together. Create one, or turn a detected habit into one. Predictions rank them by when you actually use those apps."
+                }}
+              </p>
+              <div class="row-actions">
+                <button type="button" class="cta" (click)="engine.go('workspaces')">Create a workspace</button>
+                <button type="button" class="ghost" (click)="engine.go('patterns')">See detected habits</button>
+                @if (!engine.demo()) {
+                  <button type="button" class="ghost" (click)="engine.toggleDemo()">Preview with sample data</button>
+                }
+              </div>
+            </section>
+          }
+        }
+        @case ("patterns") {
+          <h1 class="page-title">Behavior patterns</h1>
+          @if (engine.sessions().length === 0) {
+            <section class="empty-state">
+              <h1>Not enough history yet</h1>
+              <p>Patterns appear after a few days of tracking. Until then you can preview this view with sample data.</p>
+              @if (!engine.demo()) {
+                <div class="row-actions"><button type="button" class="ghost" (click)="engine.toggleDemo()">Preview with sample data</button></div>
+              }
+            </section>
+          } @else {
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Weekly rhythm</h2>
+                <div class="legend">
+                  @for (c of categories; track c) {
+                    <span><i [style.background]="catColors[c]"></i>{{ c }}</span>
+                  }
+                </div>
+              </div>
+              <div class="heat" role="grid" aria-label="Activity by weekday and hour">
+                <div class="heat-hours">
+                  @for (h of hours; track h) {
+                    <span>{{ h % 3 === 0 ? h : "" }}</span>
+                  }
+                </div>
+                @for (row of engine.heatRows(); track $index) {
+                  <div class="heat-row">
+                    <span class="heat-day">{{ days[$index] }}</span>
+                    @for (c of row; track c.hour) {
+                      <button
+                        type="button"
+                        class="cell"
+                        [class.empty]="!c.secs"
+                        [style.--c]="cellColor(c)"
+                        [style.--i]="c.intensity"
+                        [attr.aria-label]="cellLabel(c)"
+                        (mouseenter)="hoverCell.set(c)"
+                        (focus)="hoverCell.set(c)"
+                        (click)="hoverCell.set(c)"
+                      ></button>
+                    }
+                  </div>
+                }
+              </div>
+              <div class="inspector" aria-live="polite">
+                @if (hoverCell(); as c) {
+                  <span class="mono">{{ days[c.day] }} {{ fmtHour(c.hour) }}</span>
+                  @if (c.secs) {
+                    <span>{{ fmtDuration(c.secs) }} across {{ c.days }} {{ c.days === 1 ? "day" : "days" }}</span>
+                    <span class="dim">
+                      @for (a of c.topApps; track a[0]; let last = $last) {
+                        {{ a[0] }} {{ fmtDuration(a[1]) }}{{ last ? "" : ", " }}
+                      }
+                    </span>
+                  } @else {
+                    <span class="dim">No activity recorded</span>
+                  }
+                } @else {
+                  <span class="dim">Hover a cell to inspect it. Colors show the dominant kind of app.</span>
+                }
+              </div>
+            </section>
+
+            <h2 class="section">Detected habits</h2>
+            @if (engine.habits().length === 0) {
+              <p class="dim">No habit yet. One appears when you move from the same app to another, within five minutes, at least three times.</p>
+            } @else {
+              <div class="habits">
+                @for (h of engine.habits(); track h.key) {
+                  <article class="habit">
+                    <div class="habit-icons">
+                      <app-glyph [name]="h.nameA" [size]="28" />
+                      <span class="dim">then</span>
+                      <app-glyph [name]="h.nameB" [size]="28" />
+                    </div>
+                    <p class="habit-text">After <strong>{{ h.nameA }}</strong>, you open <strong>{{ h.nameB }}</strong> within five minutes.</p>
+                    <p class="mono dim small">{{ h.pct }}% confidence · observed {{ h.count }} of {{ h.total }} times</p>
+                    @if (engine.isConverted(h)) {
+                      <button type="button" class="ghost sm done" disabled><app-icon name="check" [size]="13" />Added to Workspaces</button>
+                    } @else {
+                      <button type="button" class="ghost sm" (click)="engine.convertHabit(h)"><app-icon name="plus" [size]="13" />Create workspace</button>
+                    }
+                  </article>
+                }
+              </div>
+            }
+          }
+        }
+        @case ("workspaces") {
+          <div class="page-head">
+            <h1 class="page-title">Workspaces</h1>
+            <button type="button" class="cta sm" (click)="engine.addWorkspace()"><app-icon name="plus" [size]="14" />New workspace</button>
+          </div>
+          @if (engine.workspaces().length === 0) {
+            <section class="empty-state">
+              <h1>No workspaces yet</h1>
+              <p>Pick the apps you open together and PersonaTrace will suggest them at the right time.</p>
+              <div class="row-actions">
+                <button type="button" class="cta" (click)="engine.addWorkspace()">Create a workspace</button>
+              </div>
+            </section>
+          } @else {
+            <div class="split-pane">
+              <div class="ws-list">
+                @for (r of engine.workspaces(); track r.id) {
+                  <button type="button" class="ws-item" [class.on]="engine.selectedWs()?.id === r.id" (click)="engine.selectedWsId.set(r.id)">
+                    <span class="ws-name">{{ r.name }}</span>
+                    <span class="glyphs">
+                      @for (id of r.appIds; track id) {
+                        <app-glyph [name]="engine.nameById().get(id) ?? '?'" [size]="18" />
+                      }
+                    </span>
+                  </button>
+                }
+              </div>
+
+              @if (engine.selectedWs(); as w) {
+                <section class="editor">
+                  <label class="field-label" for="ws-name">Name</label>
+                  <input id="ws-name" class="input" type="text" [value]="w.name" (input)="engine.updateWorkspace(w.id, { name: val($event) })" />
+
+                  <p class="field-label">Apps in this workspace</p>
+                  <div class="chips">
+                    @for (a of engine.apps(); track a.app_id) {
+                      <button type="button" class="chip-btn" [class.on]="w.appIds.includes(a.app_id)" [attr.aria-pressed]="w.appIds.includes(a.app_id)" (click)="engine.toggleApp(w.id, a.app_id)">
+                        <app-glyph [name]="a.name" [size]="18" />{{ a.name }}
+                      </button>
+                    }
+                    @if (engine.apps().length === 0) {
+                      <span class="dim">Apps you use will appear here.</span>
+                    }
+                  </div>
+
+                  <p class="field-label">Window layout</p>
+                  <div class="layouts">
+                    @for (l of layouts; track l.id) {
+                      <button type="button" class="layout" [class.on]="w.layout === l.id" [attr.aria-pressed]="w.layout === l.id" (click)="engine.updateWorkspace(w.id, { layout: l.id })">
+                        <app-blueprint [layout]="l.id" [names]="['A', 'B', 'C']" [compact]="true" />
+                        <span>{{ l.label }}</span>
+                      </button>
+                    }
+                  </div>
+                  <p class="dim small">The layout is saved with the workspace. Window snapping isn't applied yet.</p>
+
+                  <label class="field-label" for="thr">Suggestion threshold</label>
+                  <div class="slider-row">
+                    <input id="thr" class="slider" type="range" min="50" max="99" [value]="w.threshold" (input)="engine.updateWorkspace(w.id, { threshold: num($event) })" />
+                    <span class="mono">{{ w.threshold }}%</span>
+                  </div>
+                  <p class="dim small">Highlight this workspace as ready when confidence is {{ w.threshold }}% or more. PersonaTrace never opens apps without you.</p>
+
+                  <div class="row-actions">
+                    <button type="button" class="cta sm" [disabled]="isLaunching() || !w.appIds.length" (click)="engine.go('predictions'); engine.runWorkspace(w)"><app-icon name="play" [size]="14" />Launch</button>
+                    <button type="button" class="ghost sm danger" (click)="engine.removeWorkspace(w.id)"><app-icon name="trash" [size]="14" />Delete</button>
+                  </div>
+                </section>
+              }
+            </div>
+          }
+        }
+        @case ("rules") {
+          <h1 class="page-title">Automation rules</h1>
+          <p class="dim lead">Rules change how confident a prediction is. They never launch anything by themselves.</p>
+          @if (engine.workspaces().length === 0) {
+            <section class="empty-state">
+              <h1>Create a workspace first</h1>
+              <p>Rules boost a workspace during a window of the day.</p>
+              <div class="row-actions"><button type="button" class="cta" (click)="engine.go('workspaces')">Go to Workspaces</button></div>
+            </section>
+          } @else {
+            <div class="rules">
+              @for (r of engine.rules(); track r.id) {
+                <article class="rule" [class.off]="!r.enabled">
+                  <button type="button" class="switch" role="switch" [attr.aria-checked]="r.enabled" [attr.aria-label]="'Enable ' + r.name" (click)="engine.toggleRule(r.id)">
+                    <span class="track"><span class="thumb"></span></span>
+                  </button>
+                  <div class="rule-text">
+                    <p class="rule-name">{{ r.name }}</p>
+                    <p class="dim small">Adds {{ r.boost }}% confidence in that window · tested {{ r.tested }} {{ r.tested === 1 ? "time" : "times" }}</p>
+                  </div>
+                  <button type="button" class="ghost sm" (click)="engine.testRule(r)">Test trigger</button>
+                  <button type="button" class="icon-btn" aria-label="Delete rule" (click)="engine.removeRule(r.id)"><app-icon name="trash" [size]="15" /></button>
+                </article>
+              }
+              @if (engine.rules().length === 0) {
+                <p class="dim">No rules yet. Add one below.</p>
+              }
+            </div>
+
+            <section class="builder">
+              <h2>New behavioral rule</h2>
+              <div class="builder-row">
+                <span>Between</span>
+                <select class="input" aria-label="Start hour" (change)="ruleStart.set(num($event))">
+                  @for (h of hours; track h) {
+                    <option [value]="h" [selected]="ruleStart() === h">{{ fmtHour(h) }}</option>
+                  }
+                </select>
+                <span>and</span>
+                <select class="input" aria-label="End hour" (change)="ruleEnd.set(num($event))">
+                  @for (h of hours; track h) {
+                    <option [value]="h" [selected]="ruleEnd() === h">{{ fmtHour(h) }}</option>
+                  }
+                </select>
+                <span>boost</span>
+                <select class="input" aria-label="Workspace" (change)="ruleWs.set(val($event))">
+                  @for (w of engine.workspaces(); track w.id) {
+                    <option [value]="w.id" [selected]="(ruleWs() || engine.workspaces()[0].id) === w.id">{{ w.name }}</option>
+                  }
+                </select>
+                <span>by</span>
+                <select class="input" aria-label="Boost" (change)="ruleBoost.set(num($event))">
+                  @for (b of boosts; track b) {
+                    <option [value]="b" [selected]="ruleBoost() === b">+{{ b }}%</option>
+                  }
+                </select>
+                <button type="button" class="cta sm" (click)="addRule()"><app-icon name="plus" [size]="14" />Add rule</button>
+              </div>
+            </section>
+          }
+        }
+        @case ("activity") {
+          <h1 class="page-title">Activity</h1>
+          <div class="two-col">
+            <section>
+              <h2 class="section first">Today</h2>
+              @if (engine.today().length === 0) {
+                <p class="dim">Nothing recorded yet today.</p>
+              } @else {
+                <p class="summary"><span class="mono strong">{{ fmtDuration(engine.totalToday()) }}</span> across {{ engine.today().length }} apps</p>
+                <ul class="apps">
+                  @for (a of engine.today(); track a.app_id) {
+                    <li>
+                      <div class="app-row">
+                        <app-glyph [name]="a.application_name" [size]="22" />
+                        <span class="app-name">{{ a.application_name }}</span>
+                        <span class="mono dim">{{ fmtDuration(a.total_secs) }}</span>
+                        <button type="button" class="icon-btn reveal" [attr.aria-label]="'Open ' + a.application_name" (click)="engine.launchApp(a.app_id, a.application_name)"><app-icon name="open" [size]="14" /></button>
+                      </div>
+                      <div class="meter"><div class="meter-fill" [style.width.%]="barWidth(a.total_secs)"></div></div>
+                    </li>
+                  }
+                </ul>
+              }
+            </section>
+            <section>
+              <h2 class="section first">Sessions</h2>
+              @if (engine.sessionGroups().length === 0) {
+                <p class="dim">Sessions appear after you switch away from an app.</p>
+              }
+              @for (g of engine.sessionGroups(); track g.label) {
+                <h3 class="group">{{ g.label }}</h3>
+                <ul class="sessions">
+                  @for (s of g.items; track s.id) {
+                    <li>
+                      <span class="mono dim">{{ fmtTime(s.start) }}</span>
+                      <span class="s-main">
+                        <span>{{ s.name }}</span>
+                        @if (s.title) {
+                          <span class="s-title">{{ s.title }}</span>
+                        }
+                      </span>
+                      <span class="mono dim">{{ fmtDuration(s.dur) }}</span>
+                    </li>
+                  }
+                </ul>
+              }
+            </section>
+          </div>
+        }
+        @case ("settings") {
+          <h1 class="page-title">Settings</h1>
+          <div class="settings">
+            <div class="setting">
+              <div>
+                <p class="setting-name">Start when I sign in</p>
+                <p class="dim small">PersonaTrace runs in the system tray. Closing the window doesn't stop it.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Start when I sign in" [attr.aria-checked]="engine.autostart()" (click)="engine.toggleAutostart()">
+                <span class="track"><span class="thumb"></span></span>
+              </button>
+            </div>
+            <div class="setting">
+              <div>
+                <p class="setting-name">Export data</p>
+                <p class="dim small">Copies your records to a new folder, so you can open them without touching the live files.</p>
+              </div>
+              <button type="button" class="ghost sm" [disabled]="engine.exporting()" (click)="engine.exportData()">{{ engine.exporting() ? "Exporting…" : "Export" }}</button>
+            </div>
+            <div class="setting">
+              <div>
+                <p class="setting-name">Preview with sample data</p>
+                <p class="dim small">Shows the interface with generated history. Your real data is untouched.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Preview with sample data" [attr.aria-checked]="engine.demo()" (click)="engine.toggleDemo()">
+                <span class="track"><span class="thumb"></span></span>
+              </button>
+            </div>
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Open an app by ID</p>
+                <p class="dim small">Paste an app ID from apps.csv. Blocked apps never open.</p>
+              </div>
+              <div class="inline">
+                <input class="input mono" type="text" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000" aria-label="App ID" [value]="uuidInput()" (input)="uuidInput.set(val($event))" (keydown.enter)="engine.launchById(uuidInput())" />
+                <button type="button" class="ghost sm" [disabled]="!uuidInput().trim()" (click)="engine.launchById(uuidInput())">Open</button>
+              </div>
+            </div>
+            <p class="note">
+              PersonaTrace records which app is in focus, its window title, and when you start and stop using it. It never records keystrokes or screen contents. Titles from terminals, password managers, messaging and email apps are replaced with "Redacted". Everything stays on this computer.
+            </p>
+          </div>
+        }
+      }
+    </main>
   </div>
 
-  @if (error()) {
-    <p class="error" role="alert">{{ error() }}</p>
+  @if (engine.commandPaletteOpen()) {
+    <div class="scrim" (click)="closePalette()"></div>
+    <div class="palette" role="dialog" aria-label="Quick actions">
+      <div class="palette-input">
+        <app-icon name="search" [size]="16" />
+        <input #paletteInput type="text" placeholder="Search views and actions" [value]="paletteQuery()" (input)="onPaletteInput($event)" (keydown)="onPaletteKey($event)" />
+        <kbd>Esc</kbd>
+      </div>
+      <ul class="palette-list">
+        @for (it of paletteItems(); track it.id; let i = $index) {
+          <li>
+            <button type="button" [class.on]="i === paletteIndex()" (mouseenter)="paletteIndex.set(i)" (click)="runPaletteItem(it)">
+              <app-icon [name]="it.icon" [size]="15" />
+              <span>{{ it.label }}</span>
+              <span class="dim small">{{ it.hint }}</span>
+            </button>
+          </li>
+        }
+        @if (paletteItems().length === 0) {
+          <li class="dim palette-empty">Nothing matches.</li>
+        }
+      </ul>
+    </div>
   }
 
-  <section class="now" [class.paused]="status().paused" aria-live="polite">
-    @if (status().paused) {
-      <p class="now-label">Paused</p>
-      <p class="now-app">Nothing is being recorded</p>
-      <p class="now-note">Turn tracking back on to continue.</p>
-    } @else if (status().current_app) {
-      <p class="now-label">In focus now</p>
-      <p class="now-app">{{ status().current_app }}</p>
-      <p class="now-time">{{ fmtClock(elapsed()) }}</p>
-    } @else {
-      <p class="now-label">Waiting</p>
-      <p class="now-app">No window in focus</p>
-    }
-  </section>
-
-  <div class="columns">
-    <section aria-labelledby="today-h">
-      <div class="section-head">
-        <h2 id="today-h">Today</h2>
-        <span class="total">{{ fmtDuration(totalToday()) }} across {{ today().length }} apps</span>
-      </div>
-
-      @if (topToday().length === 0) {
-        <p class="empty">No activity yet today. Switch between a few apps and check back.</p>
-      } @else {
-        <ul class="bars">
-          @for (app of topToday(); track app.app_id) {
-            <li>
-              <div class="bar-row">
-                <span class="bar-name" [title]="app.executable_name">{{ app.application_name }}</span>
-                <span class="bar-value">{{ fmtDuration(app.total_secs) }}</span>
-                <button
-                  type="button"
-                  class="launch-btn"
-                  [disabled]="launching() === app.app_id"
-                  (click)="launchApp(app.app_id)"
-                  [attr.aria-label]="'Launch ' + app.application_name"
-                >
-                  {{ launching() === app.app_id ? "Launching…" : "Launch" }}
-                </button>
-              </div>
-              <div class="bar-track">
-                <div class="bar-fill" [style.width.%]="barWidth(app.total_secs)"></div>
-              </div>
-            </li>
-          }
-        </ul>
-      }
-    </section>
-
-    <section aria-labelledby="recent-h">
-      <div class="section-head">
-        <h2 id="recent-h">Recent sessions</h2>
-      </div>
-
-      @if (recent().length === 0) {
-        <p class="empty">Finished sessions appear here once you switch to another app.</p>
-      } @else {
-        <ul class="sessions">
-          @for (r of recent(); track r.id) {
-            <li>
-              <span class="s-time">{{ fmtTime(r.started_at) }}</span>
-              <span class="s-main">
-                <span class="s-app">{{ r.application_name }}</span>
-                @if (r.window_title) {
-                  <span class="s-title">{{ r.window_title }}</span>
-                }
-              </span>
-              <span class="s-dur">{{ fmtDuration(r.duration_secs) }}</span>
-            </li>
-          }
-        </ul>
-      }
-    </section>
-  </div>
-</main>
+  @if (engine.toast()) {
+    <div class="toast" role="status">{{ engine.toast() }}</div>
+  }
+</div>
