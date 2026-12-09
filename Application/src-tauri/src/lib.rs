@@ -1,6 +1,7 @@
 mod database;
 mod execution;
 mod idle;
+mod maintenance;
 mod monitor;
 mod policy;
 
@@ -144,6 +145,13 @@ fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) {
 }
 
 #[tauri::command]
+fn export_data(db: State<'_, Db>) -> Result<String, String> {
+    let dest = maintenance::export_for_analysis(&db)?;
+    let _ = std::process::Command::new("explorer").arg(&dest).spawn(); // opens the folder
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn set_paused(paused: bool, flag: State<'_, Arc<AtomicBool>>) {
     flag.store(paused, Ordering::Relaxed);
 }
@@ -223,6 +231,7 @@ pub fn run() {
     let monitor_db = Arc::clone(&db);
     let monitor_paused = Arc::clone(&paused);
     let exit_db = Arc::clone(&db);
+    let backup_db = Arc::clone(&db);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -265,6 +274,8 @@ pub fn run() {
                 }
             }
 
+            maintenance::write_meta(device_id);
+            maintenance::start_backup_thread(backup_db);
             monitor::start(monitor_db, device_id, monitor_paused, last_rewrite);
             Ok(())
         })
@@ -275,7 +286,8 @@ pub fn run() {
             set_paused,
             get_autostart,
             set_autostart,
-            launch_app
+            launch_app,
+            export_data
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

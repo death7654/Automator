@@ -6,11 +6,12 @@ use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
 use crate::policy::is_title_redacted;
 
-const PATH: &str = "C:\\Automater_Database";
+pub const PATH: &str = "C:\\Automater_Database";
 const APP_USAGE_CSV_FILE: &str = "app_usage.csv";
 const APP_DATABASE: &str = "apps.csv";
 const ERROR_LOGS: &str = "errors.log";
@@ -90,7 +91,13 @@ pub struct AppDatabase {
     pub app_usage: Vec<AppRow>,
     pub apps: HashMap<Uuid, AppInfo>,
     pub current: Option<Session>,
+    /// Rows waiting for app_usage.csv to become writable (for example while Excel has it open).
+    pub unsaved_rows: Vec<AppRow>,
+    flush_failing: bool,
 }
+
+/// Used so a locked apps.csv is logged once, not every 10 seconds.
+static APPS_REWRITE_FAILING: AtomicBool = AtomicBool::new(false);
 
 fn append_csv<T: Serialize>(file: &str, row: &T) -> Result<(), Box<dyn Error>> {
     let f = OpenOptions::new()
@@ -109,7 +116,7 @@ fn create_with_header(path: &Path, headers: &[&str]) {
     }
 }
 
-fn log_error(e: &str) {
+pub fn log_error(e: &str) {
     let file_path = Path::new(PATH).join(ERROR_LOGS);
     let file = OpenOptions::new()
         .create(true)
@@ -213,6 +220,8 @@ impl AppDatabase {
         now: DateTime<Utc>,
         idle_secs: u64,
     ) {
+        self.flush_unsaved(); // cheap when nothing is queued
+
         // Sleep/lock gap: end the session at the last tick we saw
         if let Some(last) = self.current.as_ref().map(|c| c.last_tick) {
             if (now - last).num_seconds() > 10 {
@@ -284,21 +293,63 @@ impl AppDatabase {
             redacted: window_title_redacted,
         };
 
-        if let Err(e) = append_csv(APP_USAGE_CSV_FILE, &row) {
-            println!("failed to save usage row: {}", e);
-            let msg = "Failed to save usage row: ".to_owned() + &e.to_string();
-            log_error(&msg);
-        }
+        // Queue first, then write. If the file is locked the row stays queued and is retried.
+        self.unsaved_rows.push(row.clone());
+        self.flush_unsaved();
         self.app_usage.push(row);
     }
 
-    /// apps.csv is small, so rewrite it fully on exit to persist last_seen.
-    pub fn rewrite_apps(&self) {
-        if let Ok(mut w) = Writer::from_path(Path::new(PATH).join(APP_DATABASE)) {
-            for a in self.apps.values() {
-                let _ = w.serialize(a);
+    /// Writes any rows that could not be saved earlier, oldest first.
+    pub fn flush_unsaved(&mut self) {
+        if self.unsaved_rows.is_empty() {
+            return;
+        }
+        let mut written = 0;
+        for row in &self.unsaved_rows {
+            match append_csv(APP_USAGE_CSV_FILE, row) {
+                Ok(_) => written += 1,
+                Err(e) => {
+                    if !self.flush_failing {
+                        log_error(&format!("usage file not writable, queuing rows: {}", e));
+                        self.flush_failing = true;
+                    }
+                    break; // keep the rest queued, retry on the next tick
+                }
             }
-            let _ = w.flush();
+        }
+        self.unsaved_rows.drain(..written);
+        if self.unsaved_rows.is_empty() && self.flush_failing {
+            self.flush_failing = false;
+            log_error("usage file writable again, queued rows saved");
+        }
+    }
+
+    /// apps.csv is small, so rewrite it fully. Written to a temp file and then renamed over
+    /// the original, so a crash or power cut mid-write can never leave a half-written file.
+    pub fn rewrite_apps(&self) {
+        let dir = Path::new(PATH);
+        let tmp = dir.join("apps.csv.tmp");
+        let target = dir.join(APP_DATABASE);
+
+        let result: Result<(), Box<dyn Error>> = (|| {
+            let mut w = WriterBuilder::new().has_headers(false).from_path(&tmp)?;
+            w.write_record(APP_HEADERS)?;
+            for a in self.apps.values() {
+                w.serialize(a)?;
+            }
+            w.flush()?;
+            drop(w);
+            fs::rename(&tmp, &target)?; // replaces the old file in one step
+            Ok(())
+        })();
+
+        match result {
+            Ok(_) => APPS_REWRITE_FAILING.store(false, Ordering::Relaxed),
+            Err(e) => {
+                if !APPS_REWRITE_FAILING.swap(true, Ordering::Relaxed) {
+                    log_error(&format!("could not rewrite apps.csv: {}", e));
+                }
+            }
         }
     }
 }
