@@ -22,7 +22,7 @@
 
 #![allow(dead_code)]
 
-use crate::transactions::Transaction;
+use crate::analytics::transactions::Transaction;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use uuid::Uuid;

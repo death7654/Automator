@@ -10,8 +10,8 @@
 
 #![allow(dead_code)]
 
-use crate::database::{AppInfo, AppRow};
-use crate::transactions::{build_transactions, Transaction};
+use crate::storage::database::{AppInfo, AppRow};
+use crate::analytics::transactions::{build_transactions, Transaction};
 use chrono::Duration;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -130,7 +130,7 @@ pub fn prepare_transactions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transactions::default_gap;
+    use crate::analytics::transactions::default_gap;
     use chrono::{DateTime, TimeZone, Utc};
 
     fn t(h: u32, m: u32) -> DateTime<Utc> {

@@ -1,4 +1,4 @@
-use crate::database::{log_error, AppDatabase, PATH};
+use crate::storage::database::{log_error, AppDatabase, PATH};
 use chrono::{DateTime, Local, Utc};
 use std::fs::{self, OpenOptions};
 use std::io::Write;

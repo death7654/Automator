@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
-use crate::policy::is_title_redacted;
+use crate::storage::policy::is_title_redacted;
 
 pub const PATH: &str = "C:\\Automater_Database";
 const APP_USAGE_CSV_FILE: &str = "app_usage.csv";

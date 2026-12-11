@@ -14,7 +14,7 @@
 
 #![allow(dead_code)]
 
-use crate::database::AppRow;
+use crate::storage::database::AppRow;
 use chrono::{DateTime, Duration, Utc};
 use std::collections::BTreeSet;
 use uuid::Uuid;

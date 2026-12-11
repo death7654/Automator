@@ -20,10 +20,10 @@
 
 #![allow(dead_code)]
 
-use crate::database::AppRow;
-use crate::rules::AssociationRule;
-use crate::timeslots::split_by_hour;
-use crate::transactions::Transaction;
+use crate::storage::database::AppRow;
+use crate::analytics::rules::AssociationRule;
+use crate::analytics::timeslots::split_by_hour;
+use crate::analytics::transactions::Transaction;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
@@ -214,9 +214,9 @@ impl Recommender {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::testkit::*;
-    use crate::pipeline::{mine_rules, PipelineConfig};
-    use crate::filtering::prepare_transactions;
+    use crate::analytics::pipeline::testkit::*;
+    use crate::analytics::pipeline::{mine_rules, PipelineConfig};
+    use crate::analytics::filtering::prepare_transactions;
     use chrono::{TimeZone, Utc};
 
     fn fitted(days: i64, w: Weights) -> (Habits, Recommender) {

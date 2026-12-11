@@ -21,7 +21,7 @@
 
 #![allow(dead_code)]
 
-use crate::database::{AppInfo, AppRow};
+use crate::storage::database::{AppInfo, AppRow};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 

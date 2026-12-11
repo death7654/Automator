@@ -1,5 +1,5 @@
-use crate::database::{AppDatabase, WindowInfo};
-use crate::idle::idle_seconds;
+use crate::storage::database::{AppDatabase, WindowInfo};
+use crate::system::idle::idle_seconds;
 use active_win_pos_rs::get_active_window;
 use chrono::Utc;
 use std::sync::atomic::{AtomicBool, Ordering};

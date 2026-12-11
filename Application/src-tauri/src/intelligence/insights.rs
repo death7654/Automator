@@ -22,16 +22,16 @@
 
 #![allow(dead_code)]
 
-use crate::database::{log_error, AppDatabase, AppInfo, AppRow};
-use crate::evaluation::{evaluate, tune_weights, EvalConfig, EvaluationReport};
-use crate::filtering::{filter_sessions, FilterConfig, FilterStats};
-use crate::nlp::categorize_all;
-use crate::persona::{build_persona, Persona};
-use crate::pipeline::{mine_rules, PipelineConfig};
-use crate::policy::is_title_redacted;
-use crate::recommender::{Recommendation, Recommender, Weights};
-use crate::rules::RuleStats;
-use crate::transactions::build_transactions;
+use crate::storage::database::{log_error, AppDatabase, AppInfo, AppRow};
+use crate::intelligence::evaluation::{evaluate, tune_weights, EvalConfig, EvaluationReport};
+use crate::analytics::filtering::{filter_sessions, FilterConfig, FilterStats};
+use crate::intelligence::nlp::categorize_all;
+use crate::intelligence::persona::{build_persona, Persona};
+use crate::analytics::pipeline::{mine_rules, PipelineConfig};
+use crate::storage::policy::is_title_redacted;
+use crate::intelligence::recommender::{Recommendation, Recommender, Weights};
+use crate::analytics::rules::RuleStats;
+use crate::analytics::transactions::build_transactions;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -289,7 +289,7 @@ const SUBSET_KEEP_RATIO: f64 = 0.75;
 /// Suggested workspaces: the app sets of the strongest rules, each listed once, keeping only
 /// the largest of any nested family (see SUBSET_KEEP_RATIO). Order follows rule strength.
 fn suggest_groups(
-    rules: &[crate::rules::AssociationRule<Uuid>],
+    rules: &[crate::analytics::rules::AssociationRule<Uuid>],
     names: &HashMap<Uuid, AppView>,
 ) -> Vec<GroupView> {
     struct Cand {
@@ -484,8 +484,8 @@ pub fn recommend_from(c: &ModelCache, context: BTreeSet<Uuid>, hour: usize, k: u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::Session;
-    use crate::pipeline::testkit::*;
+    use crate::storage::database::Session;
+    use crate::analytics::pipeline::testkit::*;
     use chrono::{Duration as Dur, TimeZone};
 
     fn model(days: i64) -> (Habits, ModelCache) {
@@ -547,7 +547,7 @@ mod tests {
             .iter()
             .map(|i| (*i, AppView { app_id: *i, name: i.to_string(), category: "Other".into() }))
             .collect();
-        let rule = |ante: &[Uuid], cons: &[Uuid], count: usize, lift: f64| crate::rules::AssociationRule {
+        let rule = |ante: &[Uuid], cons: &[Uuid], count: usize, lift: f64| crate::analytics::rules::AssociationRule {
             antecedent: ante.to_vec(),
             consequent: cons.to_vec(),
             support: 0.1,

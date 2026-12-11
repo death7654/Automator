@@ -1,23 +1,14 @@
-mod database;
-mod evaluation;
-mod execution;
-mod filtering;
-mod idle;
-mod insights;
-mod maintenance;
-mod mining;
-mod monitor;
-mod nlp;
-mod persona;
-mod pipeline;
-mod policy;
-mod recommender;
-mod rules;
-mod timeslots;
-mod transactions;
+mod analytics;
+mod intelligence;
+mod storage;
+mod system;
+
+use intelligence::insights;
+use storage::{database, maintenance, policy};
+use system::{execution, monitor};
 
 use chrono::{DateTime, Local, Timelike, Utc};
-use database::{AppDatabase, AppInfo};
+use storage::database::{AppDatabase, AppInfo};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};

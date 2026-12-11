@@ -17,10 +17,10 @@
 
 #![allow(dead_code)]
 
-use crate::filtering::FilterConfig;
-use crate::mining::{fp_growth, MiningConfig};
-use crate::rules::{generate_rules, AssociationRule, RuleConfig, RuleStats};
-use crate::transactions::{default_gap, Transaction};
+use crate::analytics::filtering::FilterConfig;
+use crate::analytics::mining::{fp_growth, MiningConfig};
+use crate::analytics::rules::{generate_rules, AssociationRule, RuleConfig, RuleStats};
+use crate::analytics::transactions::{default_gap, Transaction};
 use chrono::Duration;
 use uuid::Uuid;
 
@@ -98,7 +98,7 @@ pub fn mine_rules(txs: &[Transaction], cfg: &PipelineConfig) -> MinedRules {
 #[cfg(test)]
 pub(crate) mod testkit {
     //! Synthetic usage data shared by the tests of the AI modules.
-    use crate::database::{AppInfo, AppRow};
+    use crate::storage::database::{AppInfo, AppRow};
     use chrono::{DateTime, Duration, TimeZone, Utc};
     use std::collections::{BTreeSet, HashMap};
     use uuid::Uuid;
@@ -221,7 +221,7 @@ pub(crate) mod testkit {
 mod tests {
     use super::testkit::*;
     use super::*;
-    use crate::filtering::prepare_transactions;
+    use crate::analytics::filtering::prepare_transactions;
 
     #[test]
     fn absolute_floor_raises_support_for_small_histories() {

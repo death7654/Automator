@@ -31,12 +31,12 @@
 
 #![allow(dead_code)]
 
-use crate::database::{AppInfo, AppRow};
-use crate::filtering::filter_sessions;
-use crate::pipeline::{mine_rules, MinedRules, PipelineConfig};
-use crate::recommender::{Recommender, Weights};
-use crate::timeslots::local_hour;
-use crate::transactions::{build_transactions, Transaction};
+use crate::storage::database::{AppInfo, AppRow};
+use crate::analytics::filtering::filter_sessions;
+use crate::analytics::pipeline::{mine_rules, MinedRules, PipelineConfig};
+use crate::intelligence::recommender::{Recommender, Weights};
+use crate::analytics::timeslots::local_hour;
+use crate::analytics::transactions::{build_transactions, Transaction};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
@@ -390,7 +390,7 @@ pub fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::testkit::*;
+    use crate::analytics::pipeline::testkit::*;
     use chrono::{Duration, TimeZone};
 
     fn run(days: i64, seed: u64) -> (Habits, EvaluationReport) {

@@ -24,7 +24,7 @@
 
 #![allow(dead_code)]
 
-use crate::mining::MiningResult;
+use crate::analytics::mining::MiningResult;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -205,7 +205,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mining::{fp_growth, FrequentItemset, MiningConfig};
+    use crate::analytics::mining::{fp_growth, FrequentItemset, MiningConfig};
     use std::collections::BTreeMap;
 
     fn approx(a: f64, b: f64) -> bool {

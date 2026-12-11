@@ -14,9 +14,9 @@
 
 #![allow(dead_code)]
 
-use crate::database::AppRow;
-use crate::nlp::CATEGORIES;
-use crate::timeslots::split_by_hour;
+use crate::storage::database::AppRow;
+use crate::intelligence::nlp::CATEGORIES;
+use crate::analytics::timeslots::split_by_hour;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -268,11 +268,11 @@ fn fmt_secs(s: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::testkit::*;
+    use crate::analytics::pipeline::testkit::*;
     use chrono::{Duration, TimeZone, Utc};
 
     fn cats(h: &Habits) -> HashMap<Uuid, &'static str> {
-        crate::nlp::categorize_all(&h.apps, &h.rows)
+        crate::intelligence::nlp::categorize_all(&h.apps, &h.rows)
     }
 
     #[test]
