@@ -1,5 +1,6 @@
 import { Injectable, computed, effect, signal, untracked } from "@angular/core";
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEMO_INSIGHTS } from "./demo-insights";
 import type { GroupView, Insights, Recommendations, RecommendationView, RuleView } from "./insights.types";
 
@@ -566,19 +567,62 @@ export class WorkspaceEngineService {
 
   /* ----- lifecycle and polling ----- */
 
+  /** False while the window is hidden to the tray or minimised. Polling and animation pause then. */
+  visible = signal(true);
+  private unlistenVisible?: UnlistenFn;
+  private stopped = false;
+  private onDocVisibility = () => this.setVisible(!document.hidden);
+
   start(): void {
+    this.stopped = false;
+    this.refreshAll();
+    invoke<boolean>("get_autostart").then((v) => this.autostart.set(v)).catch(() => {});
+    this.startTimers();
+
+    // Rust emits "window-visible" when the window is hidden to / restored from the tray.
+    listen<boolean>("window-visible", (e) => this.setVisible(e.payload))
+      .then((un) => (this.stopped ? un() : (this.unlistenVisible = un)))
+      .catch(() => {});
+    document.addEventListener("visibilitychange", this.onDocVisibility);
+    // Autostart launches hidden (--hidden), so ask for the real state once.
+    invoke<boolean>("window_visible").then((v) => this.setVisible(v)).catch(() => {});
+  }
+  stop(): void {
+    this.stopped = true;
+    this.stopTimers();
+    this.unlistenVisible?.();
+    this.unlistenVisible = undefined;
+    document.removeEventListener("visibilitychange", this.onDocVisibility);
+  }
+
+  private setVisible(v: boolean): void {
+    if (v === this.visible()) return;
+    this.visible.set(v);
+    document.documentElement.classList.toggle("paused", !v);
+    if (v) {
+      this.now.set(Date.now());
+      this.refreshAll();
+      this.startTimers();
+    } else {
+      this.stopTimers();
+    }
+  }
+
+  private refreshAll(): void {
     this.refreshLight();
     this.refreshSessions();
     this.refreshInsights();
     this.refreshRecs();
-    invoke<boolean>("get_autostart").then((v) => this.autostart.set(v)).catch(() => {});
+  }
+  private startTimers(): void {
+    if (this.timers.length) return;
     this.timers.push(setInterval(() => this.now.set(Date.now()), 1000));
     this.timers.push(setInterval(() => this.refreshLight(), 3000));
     this.timers.push(setInterval(() => this.refreshSessions(), 30000));
     this.timers.push(setInterval(() => this.refreshInsights(), 30000));
     this.timers.push(setInterval(() => this.refreshRecs(), 4000));
   }
-  stop(): void {
+  private stopTimers(): void {
     this.timers.forEach(clearInterval);
     this.timers = [];
   }

@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use uuid::Uuid;
 
@@ -226,7 +226,17 @@ fn show_main_window(app: &AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        // Tell the UI it is on screen again so it resumes polling and animation.
+        let _ = w.emit("window-visible", true);
     }
+}
+
+/// Lets the UI ask whether the window is showing (it may have been started hidden by autostart).
+#[tauri::command]
+fn window_visible(app: AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true)
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -302,6 +312,8 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                // Tell the UI to stop polling and freeze animations while in the tray.
+                let _ = window.emit("window-visible", false);
             }
         })
         .setup(move |app| {
@@ -342,7 +354,8 @@ pub fn run() {
             export_data,
             get_insights,
             refresh_insights,
-            recommend_apps
+            recommend_apps,
+            window_visible
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -22,3 +22,6 @@ button { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Window hidden to tray (class set by WorkspaceEngineService): freeze all animation so the GPU idles. */
+html.paused *, html.paused *::before, html.paused *::after { animation-play-state: paused !important; }
