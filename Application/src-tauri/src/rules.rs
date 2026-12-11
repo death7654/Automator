@@ -25,6 +25,7 @@
 #![allow(dead_code)]
 
 use crate::mining::MiningResult;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -88,7 +89,7 @@ pub struct AssociationRule<T> {
 /// How many candidate rules each filter removed. Useful for logging each hourly run.
 /// Each candidate is removed for the first rule it fails, so
 /// `candidates = dropped_low_confidence + dropped_low_lift + kept_before_cap`.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct RuleStats {
     pub candidates: usize,
     pub dropped_low_confidence: usize,
@@ -433,7 +434,14 @@ mod tests {
     fn rule_parts_are_valid() {
         let txs: Vec<Vec<u32>> = vec![vec![1, 2, 3, 4]; 3];
         let mined = mine(&txs, 0.5, 5);
-        let (rules, _) = generate_rules(&mined, &open_cfg(0.0));
+        // Identical transactions give every rule lift exactly 1.0, which the default
+        // filter (lift > 1) correctly drops, so lower the lift floor for this check.
+        let cfg = RuleConfig {
+            min_confidence: 0.0,
+            min_lift: 0.0,
+            max_rules: usize::MAX,
+        };
+        let (rules, _) = generate_rules(&mined, &cfg);
         assert!(!rules.is_empty());
         for r in &rules {
             assert!(!r.antecedent.is_empty() && !r.consequent.is_empty());

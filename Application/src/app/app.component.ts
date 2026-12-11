@@ -12,6 +12,7 @@ import {
   fmtHour,
   fmtTime,
 } from "./engine.service";
+import type { AppView, Recommendations } from "./insights.types";
 import { AppGlyphComponent, AppIconComponent, BlueprintComponent } from "./ui.components";
 
 interface PaletteItem {
@@ -93,6 +94,7 @@ export class AppComponent implements OnInit, OnDestroy {
       ...this.nav().map((n) => ({ id: "go-" + n.tab, label: "Go to " + n.label, hint: "View", icon: n.icon, run: () => e.go(n.tab) })),
       { id: "go-settings", label: "Go to Settings", hint: "View", icon: "settings", run: () => e.go("settings") },
       { id: "pause", label: e.status().paused ? "Resume tracking" : "Pause tracking", hint: "Action", icon: e.status().paused ? "play" : "pause", run: () => e.togglePause() },
+      { id: "reanalyse", label: "Re-analyse my habits", hint: "Action", icon: "patterns", run: () => e.reanalyse() },
       { id: "export", label: "Export data", hint: "Action", icon: "download", run: () => e.exportData() },
       { id: "demo", label: e.demo() ? "Switch to my real data" : "Preview with sample data", hint: "Action", icon: "workspaces", run: () => e.toggleDemo() },
       ...e.workspaces().map((w) => ({ id: "ws-" + w.id, label: "Launch " + w.name, hint: "Workspace", icon: "play", run: () => { e.go("predictions"); e.runWorkspace(w); } })),
@@ -165,6 +167,24 @@ export class AppComponent implements OnInit, OnDestroy {
   }
   explain(r: Ranked): string {
     return "Ranked first because " + r.reasons.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1)).join(", ") + ".";
+  }
+  pct(x: number): number {
+    return Math.round(x * 100);
+  }
+  oneDecimal(x: number): string {
+    return x.toFixed(1);
+  }
+  catColor(category: string): string {
+    return CATEGORY_COLORS[category as Category] ?? CATEGORY_COLORS.Other;
+  }
+  joinNames(apps: AppView[]): string {
+    return apps.map((a) => a.name).join(" + ");
+  }
+  contextNames(r: Recommendations): string {
+    return r.context.map((a) => a.name).join(", ");
+  }
+  updatedLabel(iso: string | null): string {
+    return iso ? new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "not yet";
   }
   barWidth(secs: number): number {
     return Math.max(2, Math.round((secs / this.engine.maxToday()) * 100));

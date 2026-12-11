@@ -1,5 +1,7 @@
-import { Injectable, computed, effect, signal } from "@angular/core";
+import { Injectable, computed, effect, signal, untracked } from "@angular/core";
 import { invoke } from "@tauri-apps/api/core";
+import { DEMO_INSIGHTS } from "./demo-insights";
+import type { GroupView, Insights, Recommendations, RecommendationView, RuleView } from "./insights.types";
 
 export type Tab = "predictions" | "patterns" | "workspaces" | "rules" | "activity" | "settings";
 export type Layout = "main-side" | "split" | "tri" | "full";
@@ -192,6 +194,14 @@ function save(key: string, value: unknown): void {
 const uid = () => Math.random().toString(36).slice(2, 9);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** 0 to 1: how typical `hour` is for an app, given its seconds of use per hour. Same maths as recommender.rs. */
+function hourAffinity(v: number[] | undefined, hour: number): number {
+  if (!v) return 0;
+  const smooth = (h: number) => v[h] + 0.5 * (v[(h + 23) % 24] + v[(h + 1) % 24]);
+  const peak = Math.max(...v.map((_, h) => smooth(h)));
+  return peak > 0 ? Math.min(1, smooth(hour % 24) / peak) : 0;
+}
+
 /* ---------- sample data (clearly labelled in the UI) ---------- */
 
 const DEMO_APPS: AppRef[] = [
@@ -272,6 +282,7 @@ export class WorkspaceEngineService {
   selectedWsId = signal<string | null>(null);
   snoozed = signal<Record<string, number>>({});
   launch = signal<LaunchRun>({ state: "idle", wsName: "", steps: [], progress: 0 });
+  analysing = signal(false);
 
   private realStatus = signal<Status>({ paused: false, current_app: null, current_started_at: null });
   private realToday = signal<AppTotal[]>([]);
@@ -282,6 +293,8 @@ export class WorkspaceEngineService {
   private demoStart = 0;
   private realWorkspaces = signal<Workspace[]>(load<Workspace[]>("pt.workspaces", []));
   private demoWorkspaces = signal<Workspace[]>([]);
+  private realInsights = signal<Insights | null>(null);
+  private realRecs = signal<Recommendations | null>(null);
   private realRules = signal<Rule[]>(load<Rule[]>("pt.rules", []));
   private demoRules = signal<Rule[]>([]);
 
@@ -292,6 +305,11 @@ export class WorkspaceEngineService {
   constructor() {
     effect(() => save("pt.workspaces", this.realWorkspaces()));
     effect(() => save("pt.rules", this.realRules()));
+    // Re-ask the recommender when the time-of-day preview changes.
+    effect(() => {
+      this.simHour();
+      untracked(() => void this.refreshRecs());
+    });
   }
 
   /* ----- derived: data sources ----- */
@@ -308,6 +326,11 @@ export class WorkspaceEngineService {
   sessions = computed(() => (this.demo() ? this.demoSessions() : this.realSessions()));
   workspaces = computed(() => (this.demo() ? this.demoWorkspaces() : this.realWorkspaces()));
   rules = computed(() => (this.demo() ? this.demoRules() : this.realRules()));
+
+  /** Mined app combinations, persona and evaluation from the backend (fixed sample data in demo mode). */
+  insights = computed<Insights | null>(() => (this.demo() ? DEMO_INSIGHTS : this.realInsights()));
+  /** Apps worth opening next. In demo mode a small mirror of recommender.rs runs on the sample data. */
+  recs = computed<Recommendations | null>(() => (this.demo() ? this.demoRecs() : this.realRecs()));
 
   apps = computed<AppRef[]>(() => {
     const map = new Map<string, AppRef>();
@@ -497,15 +520,63 @@ export class WorkspaceEngineService {
   activeRules = computed(() => this.rules().filter((r) => r.enabled).length);
   selectedWs = computed(() => this.workspaces().find((w) => w.id === this.selectedWsId()) ?? this.workspaces()[0] ?? null);
 
+  /** Keep in step with recommender.rs and insights.rs (scoring and reason texts). Used for sample data only. */
+  private demoRecs = computed<Recommendations>(() => {
+    const ins = DEMO_INSIGHTS;
+    const hour = this.ctxHour();
+    const sessions = this.demoSessions();
+    const nowMs = this.minute() * 60000;
+    const context = new Set<string>();
+    for (const s of sessions) if (s.end >= nowMs - 30 * 60000) context.add(s.app_id);
+    if (!this.demoPaused()) context.add("demo-code");
+
+    const hourly = this.appHourly();
+    const counts = new Map<string, number>();
+    for (const s of sessions) counts.set(s.app_id, (counts.get(s.app_id) ?? 0) + 1);
+    const maxCount = Math.max(1, ...counts.values());
+    const view = (a: AppRef) => ({ app_id: a.app_id, name: a.name, category: categoryOf(a.name) });
+    const w = ins.weights;
+
+    const items: RecommendationView[] = DEMO_APPS.filter((a) => !context.has(a.app_id))
+      .map((a) => {
+        let rule: RuleView | null = null;
+        for (const r of ins.rules) {
+          if (!r.antecedent.every((x) => context.has(x.app_id)) || !r.consequent.some((x) => x.app_id === a.app_id)) continue;
+          if (!rule || r.confidence > rule.confidence || (r.confidence === rule.confidence && r.lift > rule.lift)) rule = r;
+        }
+        const time = hourAffinity(hourly.get(a.app_id), hour);
+        const pop = (counts.get(a.app_id) ?? 0) / maxCount;
+        const score = w.rules * (rule?.confidence ?? 0) + w.time * time + w.popularity * pop;
+        const reasons: string[] = [];
+        if (rule) {
+          const with_ = rule.antecedent.map((x) => x.name).join(" + ");
+          reasons.push(`Opened in ${Math.round(rule.confidence * 100)}% of the work sessions that include ${with_} (${rule.lift.toFixed(1)}x more often than chance)`);
+        }
+        if (time >= 0.5) reasons.push(`Usually active around ${fmtHour(hour)}`);
+        if (!reasons.length) reasons.push(pop >= 0.5 ? "One of your most-used apps" : "Matches your overall habits");
+        return { app: view(a), score, reasons };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.app.app_id.localeCompare(b.app.app_id))
+      .slice(0, 5);
+
+    const byId = new Map(DEMO_APPS.map((a) => [a.app_id, a]));
+    return { ready: true, hour, context: [...context].flatMap((id) => (byId.has(id) ? [view(byId.get(id)!)] : [])), items };
+  });
+
   /* ----- lifecycle and polling ----- */
 
   start(): void {
     this.refreshLight();
     this.refreshSessions();
+    this.refreshInsights();
+    this.refreshRecs();
     invoke<boolean>("get_autostart").then((v) => this.autostart.set(v)).catch(() => {});
     this.timers.push(setInterval(() => this.now.set(Date.now()), 1000));
     this.timers.push(setInterval(() => this.refreshLight(), 3000));
     this.timers.push(setInterval(() => this.refreshSessions(), 30000));
+    this.timers.push(setInterval(() => this.refreshInsights(), 30000));
+    this.timers.push(setInterval(() => this.refreshRecs(), 4000));
   }
   stop(): void {
     this.timers.forEach(clearInterval);
@@ -553,6 +624,51 @@ export class WorkspaceEngineService {
       );
     } catch {
       this.offline.set(true);
+    }
+  }
+
+  /** Latest analysis from the backend. An older backend without it just leaves the panels empty. */
+  async refreshInsights(): Promise<void> {
+    if (this.demo()) return;
+    try {
+      this.realInsights.set(await invoke<Insights>("get_insights"));
+    } catch {
+      /* backend without insights support: the dashboard shows its "not available" state */
+    }
+  }
+
+  async refreshRecs(): Promise<void> {
+    if (this.demo()) return;
+    try {
+      this.realRecs.set(await invoke<Recommendations>("recommend_apps", { hour: this.simHour() }));
+    } catch {
+      /* same as above */
+    }
+  }
+
+  /** Asks the backend to analyse again now, then waits (up to ~20 s) for a newer result. */
+  async reanalyse(): Promise<void> {
+    if (this.demo()) {
+      this.notify("Sample data is fixed, so there is nothing to re-analyse.");
+      return;
+    }
+    if (this.analysing()) return;
+    this.analysing.set(true);
+    try {
+      const before = this.realInsights()?.computed_at ?? null;
+      await invoke("refresh_insights");
+      for (let i = 0; i < 28; i++) {
+        await sleep(700);
+        await this.refreshInsights();
+        const now = this.realInsights()?.computed_at ?? null;
+        if (now && now !== before) break;
+      }
+      await this.refreshRecs();
+      this.notify("Analysis updated");
+    } catch (e) {
+      this.notify("Couldn't re-analyse: " + e);
+    } finally {
+      this.analysing.set(false);
     }
   }
 
@@ -712,6 +828,18 @@ export class WorkspaceEngineService {
   convertHabit(h: Habit): void {
     if (this.isConverted(h)) return;
     this.addWorkspace({ name: `${h.nameA} + ${h.nameB}`, appIds: [h.a, h.b], layout: "split" });
+    this.notify("Added to Workspaces");
+  }
+
+  isGroupConverted(g: GroupView): boolean {
+    return this.workspaces().some((w) => g.apps.every((a) => w.appIds.includes(a.app_id)));
+  }
+  convertGroup(g: GroupView): void {
+    if (this.isGroupConverted(g)) return;
+    const names = g.apps.map((a) => a.name);
+    const name = names.length > 3 ? `${names.slice(0, 3).join(" + ")} +${names.length - 3}` : names.join(" + ");
+    const layout: Layout = g.apps.length === 2 ? "split" : g.apps.length === 3 ? "tri" : "main-side";
+    this.addWorkspace({ name, appIds: g.apps.map((a) => a.app_id), layout });
     this.notify("Added to Workspaces");
   }
 

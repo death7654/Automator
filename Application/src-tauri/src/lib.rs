@@ -1,11 +1,22 @@
 mod database;
+mod evaluation;
 mod execution;
+mod filtering;
 mod idle;
+mod insights;
 mod maintenance;
+mod mining;
 mod monitor;
+mod nlp;
+mod persona;
+mod pipeline;
 mod policy;
+mod recommender;
+mod rules;
+mod timeslots;
+mod transactions;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, Timelike, Utc};
 use database::{AppDatabase, AppInfo};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -167,6 +178,37 @@ fn export_data(db: State<'_, Db>) -> Result<String, String> {
     Ok(dest.to_string_lossy().into_owned())
 }
 
+/// Latest analysis: app combinations (association rules), suggested workspaces, persona,
+/// and the held-out evaluation. Cheap: it copies the result of the hourly background job.
+#[tauri::command]
+fn get_insights(state: State<'_, insights::InsightsState>) -> insights::Insights {
+    state.snapshot()
+}
+
+/// Asks the background job to analyse again now instead of waiting for the next hour.
+#[tauri::command]
+fn refresh_insights(state: State<'_, insights::InsightsState>) {
+    state.request_refresh();
+}
+
+/// Apps worth opening next, given what is in use right now. `hour` (0 to 23) overrides the
+/// current local hour, which the dashboard uses for its time-of-day preview.
+#[tauri::command]
+fn recommend_apps(
+    db: State<'_, Db>,
+    state: State<'_, insights::InsightsState>,
+    hour: Option<u8>,
+) -> insights::Recommendations {
+    let context = {
+        let d = db.lock().unwrap();
+        insights::current_context_now(&d)
+    };
+    let hour = hour
+        .map(|h| (h % 24) as usize)
+        .unwrap_or_else(|| Local::now().hour() as usize);
+    state.recommend(context, hour, 5)
+}
+
 #[tauri::command]
 fn set_paused(paused: bool, flag: State<'_, Arc<AtomicBool>>) {
     flag.store(paused, Ordering::Relaxed);
@@ -248,6 +290,7 @@ pub fn run() {
     let monitor_paused = Arc::clone(&paused);
     let exit_db = Arc::clone(&db);
     let backup_db = Arc::clone(&db);
+    let insights_state = insights::InsightsState::start(Arc::clone(&db));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -262,6 +305,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(db)
         .manage(paused)
+        .manage(insights_state)
         .on_window_event(|window, event| {
             // Closing the window hides it. Tracking keeps running in the tray.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -304,7 +348,10 @@ pub fn run() {
             set_autostart,
             launch_app,
             list_apps,
-            export_data
+            export_data,
+            get_insights,
+            refresh_insights,
+            recommend_apps
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

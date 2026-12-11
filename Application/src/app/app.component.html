@@ -224,6 +224,35 @@
               </div>
             </section>
           }
+
+          @if (engine.recs(); as rc) {
+            @if (rc.ready) {
+              <h2 class="section">Suggested next apps</h2>
+              <p class="hint">
+                {{ rc.context.length ? "Based on what is open now (" + contextNames(rc) + ") and the time of day." : "Nothing is open yet, so these follow the time of day." }}
+              </p>
+              @if (rc.items.length) {
+                <div class="recs">
+                  @for (r of rc.items; track r.app.app_id) {
+                    <article class="rec">
+                      <app-glyph [name]="r.app.name" [size]="32" />
+                      <div class="rec-body">
+                        <div class="rec-top">
+                          <strong>{{ r.app.name }}</strong>
+                          <span class="mono dim small">{{ pct(r.score) }}% match</span>
+                        </div>
+                        <div class="meter"><div class="meter-fill" [style.width.%]="pct(r.score)"></div></div>
+                        <p class="dim small">{{ r.reasons[0] }}</p>
+                      </div>
+                      <button type="button" class="ghost sm" (click)="engine.launchApp(r.app.app_id, r.app.name)">Open</button>
+                    </article>
+                  }
+                </div>
+              } @else {
+                <p class="dim">No suggestion yet. They appear as your history grows.</p>
+              }
+            }
+          }
         }
         @case ("patterns") {
           <h1 class="page-title">Behavior patterns</h1>
@@ -236,6 +265,34 @@
               }
             </section>
           } @else {
+            @if (engine.insights(); as ins) {
+              @if (ins.persona; as p) {
+                <section class="panel persona">
+                  <div class="panel-head">
+                    <h2>Your persona</h2>
+                    <span class="chip">{{ p.confidence }} confidence · {{ p.days_observed }} {{ p.days_observed === 1 ? "day" : "days" }} of data</span>
+                  </div>
+                  <p class="persona-title">{{ p.title }}</p>
+                  <p class="dim">{{ p.summary }}</p>
+                  <div class="share-bar" role="img" aria-label="Share of time by kind of app">
+                    @for (c of p.category_shares; track c.category) {
+                      <span [style.flex-grow]="c.share" [style.background]="catColor(c.category)" [title]="c.category + ' ' + pct(c.share) + '%'"></span>
+                    }
+                  </div>
+                  <div class="legend">
+                    @for (c of p.category_shares; track c.category) {
+                      <span><i [style.background]="catColor(c.category)"></i>{{ c.category }} {{ pct(c.share) }}%</span>
+                    }
+                  </div>
+                  <ul class="traits">
+                    @for (t of p.traits; track t.label) {
+                      <li><strong>{{ t.label }}</strong><span class="dim">{{ t.detail }}</span></li>
+                    }
+                  </ul>
+                  <p class="dim small">Built only from your own usage, by time of day and kind of app. It never names individual apps.</p>
+                </section>
+              }
+            }
             <section class="panel">
               <div class="panel-head">
                 <h2>Weekly rhythm</h2>
@@ -289,6 +346,66 @@
               </div>
             </section>
 
+            <h2 class="section">Apps you use together</h2>
+            @if (engine.insights(); as ins) {
+              @if (ins.status !== "ready") {
+                <p class="dim">{{ ins.message || "Not available yet." }}</p>
+              } @else if (ins.groups.length === 0) {
+                <p class="dim">No combination is frequent enough yet. They appear when the same apps show up together in several work sessions.</p>
+              } @else {
+                <div class="habits">
+                  @for (g of ins.groups; track $index) {
+                    <article class="habit">
+                      <div class="habit-icons">
+                        @for (a of g.apps; track a.app_id; let last = $last) {
+                          <app-glyph [name]="a.name" [size]="28" />
+                          @if (!last) {
+                            <span class="dim">+</span>
+                          }
+                        }
+                      </div>
+                      <p class="habit-text"><strong>{{ joinNames(g.apps) }}</strong> are used together in {{ g.count }} of your work sessions.</p>
+                      <p class="mono dim small">{{ pct(g.confidence) }}% confidence · {{ oneDecimal(g.lift) }}x more often than chance</p>
+                      @if (engine.isGroupConverted(g)) {
+                        <button type="button" class="ghost sm done" disabled><app-icon name="check" [size]="13" />Added to Workspaces</button>
+                      } @else {
+                        <button type="button" class="ghost sm" (click)="engine.convertGroup(g)"><app-icon name="plus" [size]="13" />Create workspace</button>
+                      }
+                    </article>
+                  }
+                </div>
+                <details class="rules-detail">
+                  <summary>See the {{ ins.rules.length }} rules behind this</summary>
+                  <div class="rules-scroll">
+                    <table class="rules-table">
+                      <thead>
+                        <tr><th>When you use</th><th>you also use</th><th>Seen in</th><th>Confidence</th><th>Lift</th></tr>
+                      </thead>
+                      <tbody>
+                        @for (r of ins.rules; track $index) {
+                          @if ($index < 12) {
+                            <tr>
+                              <td>{{ joinNames(r.antecedent) }}</td>
+                              <td>{{ joinNames(r.consequent) }}</td>
+                              <td class="mono">{{ r.rule_count }}</td>
+                              <td class="mono">{{ pct(r.confidence) }}%</td>
+                              <td class="mono">{{ oneDecimal(r.lift) }}x</td>
+                            </tr>
+                          }
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                  <p class="dim small">
+                    Found with FP-Growth over {{ ins.summary.transactions }} work sessions (a gap of 30 minutes starts a new one). Confidence is how often the right side was also used. Lift is how many times more often that is than by chance, and only rules above 1.0x are kept.
+                    Apps with hidden window titles, such as terminals, messaging and password managers, are left out of this analysis.
+                  </p>
+                </details>
+              }
+            } @else {
+              <p class="dim">Analysis isn't available yet.</p>
+            }
+
             <h2 class="section">Detected habits</h2>
             @if (engine.habits().length === 0) {
               <p class="dim">No habit yet. One appears when you move from the same app to another, within five minutes, at least three times.</p>
@@ -311,6 +428,49 @@
                   </article>
                 }
               </div>
+            }
+
+            <h2 class="section">How well does it predict?</h2>
+            @if (engine.insights(); as ins) {
+              @if (ins.evaluation.status === "ready") {
+                <section class="panel">
+                  <p class="dim small">
+                    One app is hidden from each of your recent work sessions, and the model is asked to guess it from the others and the time of day.
+                    It only learned from older sessions. {{ ins.evaluation.n_cases }} test cases from {{ ins.evaluation.n_test_transactions }} sessions.
+                  </p>
+                  <div class="eval" role="table" aria-label="Prediction accuracy by model">
+                    <div class="eval-row eval-head" role="row">
+                      <span></span><span>Top pick is right</span><span>Right one in top {{ ins.evaluation.k }}</span>
+                    </div>
+                    @for (m of ins.evaluation.models; track m.name; let last = $last) {
+                      <div class="eval-row" role="row" [class.mine]="last">
+                        <span class="eval-name">{{ m.name }}@if (last) {<span class="chip">used here</span>}</span>
+                        <span class="eval-cell"><span class="bar"><i [style.width.%]="pct(m.hit_at_1)"></i></span><span class="mono">{{ pct(m.hit_at_1) }}%</span></span>
+                        <span class="eval-cell"><span class="bar"><i [style.width.%]="pct(m.hit_at_k)"></i></span><span class="mono">{{ pct(m.hit_at_k) }}%</span></span>
+                      </div>
+                    }
+                  </div>
+                  @if (ins.evaluation.rule_check; as rc) {
+                    <p class="dim small">
+                      Rules on newer sessions: {{ rc.rules_checked }} rules were tested. They held {{ pct(rc.avg_train_confidence) }}% of the time in the older sessions and {{ pct(rc.avg_heldout_confidence) }}% in the newer ones.
+                    </p>
+                  }
+                  <p class="dim small">
+                    Weights: rules {{ pct(ins.evaluation.weights.rules) }}%, time of day {{ pct(ins.evaluation.weights.time) }}%, popularity {{ pct(ins.evaluation.weights.popularity) }}%
+                    ({{ ins.evaluation.weights_tuned ? "tuned on your history" : "defaults, not enough history to tune" }}).
+                    @if (ins.evaluation.n_skipped_unseen) {
+                      {{ ins.evaluation.n_skipped_unseen }} cases were skipped because the app was new.
+                    }
+                  </p>
+                  @if (engine.demo()) {
+                    <p class="note">These scores come from generated sample history, which is very regular. They say nothing about how it will do for you.</p>
+                  }
+                </section>
+              } @else {
+                <p class="dim">{{ ins.evaluation.message || "Appears once there is enough history to test on." }}</p>
+              }
+            } @else {
+              <p class="dim">Analysis isn't available yet.</p>
             }
           }
         }
@@ -514,6 +674,13 @@
                 <p class="dim small">Copies your records to a new folder, so you can open them without touching the live files.</p>
               </div>
               <button type="button" class="ghost sm" [disabled]="engine.exporting()" (click)="engine.exportData()">{{ engine.exporting() ? "Exporting…" : "Export" }}</button>
+            </div>
+            <div class="setting">
+              <div>
+                <p class="setting-name">Refresh analysis</p>
+                <p class="dim small">Patterns, persona and predictions refresh every hour on their own. Last updated: {{ updatedLabel(engine.insights()?.computed_at ?? null) }}.</p>
+              </div>
+              <button type="button" class="ghost sm" [disabled]="engine.analysing()" (click)="engine.reanalyse()">{{ engine.analysing() ? "Analysing…" : "Refresh now" }}</button>
             </div>
             <div class="setting">
               <div>

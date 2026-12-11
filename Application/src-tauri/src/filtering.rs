@@ -13,6 +13,7 @@
 use crate::database::{AppInfo, AppRow};
 use crate::transactions::{build_transactions, Transaction};
 use chrono::Duration;
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -58,7 +59,7 @@ impl Default for FilterConfig {
 }
 
 /// How many sessions each rule removed. Useful for logging each hourly run.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct FilterStats {
     pub total: usize,
     pub kept: usize,

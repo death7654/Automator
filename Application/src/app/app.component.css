@@ -1255,3 +1255,172 @@ select.input {
     width: 200px;
   }
 }
+
+/* ---------- suggested next apps ---------- */
+.recs {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.rec {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--hi);
+}
+.rec-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rec-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.rec-body p {
+  margin: 0;
+}
+
+/* ---------- persona ---------- */
+.persona {
+  margin-bottom: 18px;
+}
+.persona-title {
+  margin: 0 0 2px;
+  font-size: 1.25rem;
+  font-weight: 650;
+}
+.persona > p.dim {
+  margin: 0 0 14px;
+}
+.share-bar {
+  display: flex;
+  height: 10px;
+  gap: 2px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.share-bar span {
+  flex-basis: 0;
+  min-width: 3px;
+}
+.traits {
+  list-style: none;
+  margin: 14px 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.traits li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.traits li span {
+  font-size: 0.85rem;
+}
+
+/* ---------- mined rules ---------- */
+.rules-detail {
+  margin-top: 14px;
+}
+.rules-detail summary {
+  cursor: pointer;
+  color: var(--ink2);
+  font-size: 0.9rem;
+}
+.rules-detail summary:hover {
+  color: var(--ink);
+}
+.rules-scroll {
+  overflow-x: auto;
+  margin: 10px 0;
+}
+.rules-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.rules-table th,
+.rules-table td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.rules-table th {
+  color: var(--ink2);
+  font-weight: 500;
+}
+
+/* ---------- evaluation ---------- */
+.eval {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0;
+}
+.eval-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.3fr) 1fr 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+.eval-row.mine {
+  background: rgba(99, 102, 241, 0.12);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.35);
+}
+.eval-head {
+  color: var(--ink2);
+  font-size: 0.78rem;
+}
+.eval-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.eval-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.eval-cell .mono {
+  min-width: 3.2em;
+  text-align: right;
+}
+.bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--grad);
+}
+@media (max-width: 720px) {
+  .eval-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .eval-head {
+    display: none;
+  }
+}
