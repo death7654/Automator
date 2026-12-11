@@ -25,7 +25,7 @@ const ICONS: Record<string, string> = {
 
 @Component({
   selector: "app-icon",
-  template: `<svg viewBox="0 0 24 24" [attr.width]="size()" [attr.height]="size()" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path [attr.d]="path()" /></svg>`,
+  template: `<svg viewBox="0 0 24 24" [attr.width]="size()" [attr.height]="size()" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path [attr.d]="path()" /></svg>`,
   styles: [":host{display:inline-flex;line-height:0}"],
 })
 export class AppIconComponent {
@@ -56,9 +56,9 @@ const BRANDS: [string, string, string][] = [
 
 @Component({
   selector: "app-glyph",
-  template: `<span class="g" [style.width.px]="size()" [style.height.px]="size()" [style.background]="bg()" [style.border-radius.px]="size() * 0.28" [style.font-size.px]="size() * 0.5">{{ initial() }}</span>`,
+  template: `<span class="g" [style.width.px]="size()" [style.height.px]="size()" [style.background]="bg()" [style.border-radius.px]="size() * 0.24" [style.font-size.px]="size() * 0.5">{{ initial() }}</span>`,
   styles: [
-    ".g{display:inline-grid;place-items:center;flex:none;color:#fff;font-weight:700;letter-spacing:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 1px 2px rgba(0,0,0,.4)}",
+    ".g{display:inline-grid;place-items:center;flex:none;color:#fff;font-weight:600;letter-spacing:0;box-shadow:inset 0 0.5px 0 rgba(255,255,255,.35),0 0.5px 1.5px rgba(0,0,0,.25)}",
     ":host{display:inline-flex;line-height:0}",
   ],
 })
@@ -72,7 +72,7 @@ export class AppGlyphComponent {
     if (hit) return `linear-gradient(145deg, ${hit[1]}, ${hit[2]})`;
     let h = 0;
     for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return `linear-gradient(145deg, hsl(${h} 55% 55%), hsl(${h} 60% 36%))`;
+    return `linear-gradient(145deg, hsl(${h} 22% 58%), hsl(${h} 24% 40%))`;
   });
 }
 
@@ -94,9 +94,9 @@ interface Pane {
     }
   </div>`,
   styles: [
-    ".bp{position:relative;aspect-ratio:16/10;width:100%;border-radius:10px;background:#0c0c0f;border:1px solid rgba(255,255,255,.08);overflow:hidden}",
+    ".bp{position:relative;aspect-ratio:16/10;width:100%;border-radius:12px;background:var(--well,#f2f2f4);box-shadow:inset 0 0 0 0.5px var(--line,rgba(0,0,0,.08));overflow:hidden;padding:4px}",
     ".slot{position:absolute;padding:3px;box-sizing:border-box}",
-    ".pane{width:100%;height:100%;display:grid;place-items:center;border-radius:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}",
+    ".pane{width:100%;height:100%;display:grid;place-items:center;border-radius:7px;background:var(--panel,#fff);box-shadow:0 0 0 0.5px var(--line,rgba(0,0,0,.08)),0 1px 3px rgba(0,0,0,.08)}",
   ],
 })
 export class BlueprintComponent {

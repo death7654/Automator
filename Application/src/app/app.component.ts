@@ -12,6 +12,7 @@ import {
   fmtHour,
   fmtTime,
 } from "./engine.service";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppView, Recommendations } from "./insights.types";
 import { AppGlyphComponent, AppIconComponent, BlueprintComponent } from "./ui.components";
 
@@ -53,6 +54,11 @@ export class AppComponent implements OnInit, OnDestroy {
     { hour: 20, time: "20:00", label: "Evening" },
   ];
   readonly boosts = [10, 15, 25, 40];
+
+  /** True only inside the Tauri shell (false under plain `ng serve` in a browser). */
+  readonly isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  isMaximized = signal(false);
+  private unlistenResize?: () => void;
 
   hoverCell = signal<HeatCell | null>(null);
   uuidInput = signal("");
@@ -105,9 +111,28 @@ export class AppComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.engine.start();
+    if (this.isTauri) void this.watchMaximized();
   }
   ngOnDestroy(): void {
     this.engine.stop();
+    this.unlistenResize?.();
+  }
+
+  private async watchMaximized(): Promise<void> {
+    const win = getCurrentWindow();
+    this.isMaximized.set(await win.isMaximized());
+    this.unlistenResize = await win.onResized(async () => {
+      this.isMaximized.set(await win.isMaximized());
+    });
+  }
+  minimizeWindow(): void {
+    void getCurrentWindow().minimize();
+  }
+  toggleMaximize(): void {
+    void getCurrentWindow().toggleMaximize();
+  }
+  closeWindow(): void {
+    void getCurrentWindow().close();
   }
 
   @HostListener("window:keydown", ["$event"])

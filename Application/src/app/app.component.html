@@ -1,6 +1,6 @@
 <div class="shell">
-  <header class="titlebar">
-    <div class="crumbs">
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="crumbs" data-tauri-drag-region>
       <span class="crumb-root">PersonaTrace</span>
       <span class="sep">/</span>
       <span class="crumb-here">{{ tabTitle() }}</span>
@@ -8,7 +8,7 @@
         <span class="chip amber">Sample data</span>
       }
     </div>
-    <div class="title-actions">
+    <div class="title-actions" data-tauri-drag-region>
       <button type="button" class="kbd-btn" (click)="openPalette()">
         <app-icon name="search" [size]="14" />
         <span>Quick actions</span>
@@ -26,6 +26,23 @@
         <span class="track"><span class="thumb"></span></span>
       </button>
     </div>
+    @if (isTauri) {
+      <div class="window-controls">
+        <button type="button" class="wc-btn" aria-label="Minimize" title="Minimize" (click)="minimizeWindow()">
+          <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+        </button>
+        <button type="button" class="wc-btn" [attr.aria-label]="isMaximized() ? 'Restore' : 'Maximize'" [title]="isMaximized() ? 'Restore' : 'Maximize'" (click)="toggleMaximize()">
+          @if (isMaximized()) {
+            <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+          } @else {
+            <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+          }
+        </button>
+        <button type="button" class="wc-btn wc-close" aria-label="Close" title="Close" (click)="closeWindow()">
+          <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 0l10 10M10 0 0 10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
+        </button>
+      </div>
+    }
   </header>
 
   <div class="body">
@@ -34,12 +51,12 @@
         <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
           <defs>
             <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#6366f1" />
-              <stop offset="1" stop-color="#8b5cf6" />
+              <stop offset="0" stop-color="#3a3a3c" />
+              <stop offset="1" stop-color="#1d1d1f" />
             </linearGradient>
           </defs>
           <rect width="32" height="32" rx="9" fill="url(#brandGrad)" />
-          <path d="M5 17h4l3-8 4 14 3-9 2 3h6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M5 17h4l3-8 4 14 3-9 2 3h6" fill="none" stroke="#cbb48a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <div class="brand-text">
           <span class="wordmark">PersonaTrace</span>
@@ -113,11 +130,11 @@
                 </div>
                 <div class="hero-title">
                   <div class="ring">
-                    <svg viewBox="0 0 80 80" width="84" height="84" aria-hidden="true">
+                    <svg viewBox="0 0 80 80" width="96" height="96" aria-hidden="true">
                       <defs>
                         <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0" stop-color="#6366f1" />
-                          <stop offset="1" stop-color="#8b5cf6" />
+                          <stop offset="0" stop-color="currentColor" />
+                          <stop offset="1" stop-color="currentColor" />
                         </linearGradient>
                       </defs>
                       <circle cx="40" cy="40" r="34" class="ring-bg" />

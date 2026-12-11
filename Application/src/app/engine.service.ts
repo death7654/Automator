@@ -114,12 +114,12 @@ const SEP = "\u0001";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const CATEGORY_COLORS: Record<Category, string> = {
-  Engineering: "#6366f1",
-  Design: "#8b5cf6",
-  Comms: "#f59e0b",
-  Personal: "#10b981",
-  Web: "#38bdf8",
-  Other: "#71717a",
+  Engineering: "#5f7896",
+  Design: "#9a82a6",
+  Comms: "#c4a26a",
+  Personal: "#7f9e88",
+  Web: "#6fa2ad",
+  Other: "#a1a1a6",
 };
 
 const CATEGORY_RULES: [Category, string[]][] = [
