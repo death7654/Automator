@@ -3,9 +3,9 @@ mod intelligence;
 mod storage;
 mod system;
 
-use intelligence::insights;
+use intelligence::{insights, workflows};
 use storage::{database, maintenance, policy};
-use system::{execution, monitor};
+use system::{execution, monitor, workflow_runner};
 
 use chrono::{DateTime, Local, Timelike, Utc};
 use serde::Serialize;
@@ -196,6 +196,46 @@ fn recommend_apps(
     state.recommend(context, hour, 5)
 }
 
+/// Workflows built from the app combinations: what to open, in which order, and when.
+#[tauri::command]
+fn get_workflows(state: State<'_, workflows::WorkflowState>) -> workflows::WorkflowReport {
+    state.snapshot()
+}
+
+/// Asks the background job to build the workflows again now instead of waiting for the next hour.
+#[tauri::command]
+fn refresh_workflows(state: State<'_, workflows::WorkflowState>) {
+    state.request_refresh();
+}
+
+/// Lets one workflow start on its own at its usual time or trigger (off by default).
+#[tauri::command]
+fn set_workflow_auto(
+    state: State<'_, workflows::WorkflowState>,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    state.set_auto_run(&id, enabled)
+}
+
+/// Opens the apps of a workflow now, in order. Apps that are already open are skipped.
+#[tauri::command]
+async fn run_workflow(
+    handle: tauri::AppHandle,
+    db: State<'_, Db>,
+    state: State<'_, workflows::WorkflowState>,
+    id: String,
+) -> Result<workflow_runner::RunReport, String> {
+    // Work out the steps and release the lock before opening anything.
+    let jobs = {
+        let d = db.lock().unwrap();
+        let running = insights::current_context_now(&d);
+        state.plan(&id, &running, &d.apps)
+    }
+    .ok_or("Unknown workflow")?;
+    Ok(workflow_runner::run(handle, jobs).await)
+}
+
 #[tauri::command]
 fn set_paused(paused: bool, flag: State<'_, Arc<AtomicBool>>) {
     flag.store(paused, Ordering::Relaxed);
@@ -288,6 +328,9 @@ pub fn run() {
     let exit_db = Arc::clone(&db);
     let backup_db = Arc::clone(&db);
     let insights_state = insights::InsightsState::start(Arc::clone(&db));
+    let workflow_state = workflows::WorkflowState::start(Arc::clone(&db));
+    let runner_state = workflow_state.clone();
+    let runner_db = Arc::clone(&db);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -303,6 +346,7 @@ pub fn run() {
         .manage(db)
         .manage(paused)
         .manage(insights_state)
+        .manage(workflow_state)
         .on_window_event(|window, event| {
             // Closing the window hides it. Tracking keeps running in the tray.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -336,6 +380,7 @@ pub fn run() {
             maintenance::write_meta(device_id);
             maintenance::start_backup_thread(backup_db);
             monitor::start(monitor_db, device_id, monitor_paused, last_rewrite);
+            workflow_runner::start_auto_runner(app.handle().clone(), runner_db, runner_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -351,7 +396,11 @@ pub fn run() {
             get_insights,
             refresh_insights,
             recommend_apps,
-            window_visible
+            window_visible,
+            get_workflows,
+            refresh_workflows,
+            set_workflow_auto,
+            run_workflow
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
