@@ -1,6 +1,52 @@
 //execute shell commands
-use crate::storage::policy::{Tier, is_execution_enabled};
+use crate::storage::policy::{is_execution_enabled, Tier};
+use crate::system::notification::create_notification;
 use tauri_plugin_shell::ShellExt;
+
+// Opens desktop apps and Store apps. The path arrives in LAUNCH_PATH,
+// so it is never parsed as PowerShell code.
+const LAUNCH_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$path = $env:LAUNCH_PATH
+
+if ($path -match '\\WindowsApps\\([^\\_]+)_[^\\]*_([^\\_]+)\\(.+)$') {
+    $family = $Matches[1] + '_' + $Matches[2]
+    $relative = $Matches[3]
+
+    $package = Get-AppxPackage | Where-Object PackageFamilyName -eq $family | Select-Object -First 1
+    if (-not $package) { throw ('Package not installed: ' + $family) }
+
+    $apps = @((Get-AppxPackageManifest $package).Package.Applications.Application)
+    $app = $apps | Where-Object Executable -eq $relative | Select-Object -First 1
+    if (-not $app -and $apps.Count -eq 1) { $app = $apps[0] }
+    if (-not $app) { throw ('No launchable entry for ' + $relative) }
+
+    Start-Process ('shell:AppsFolder\' + $family + '!' + $app.Id)
+} else {
+    Start-Process -FilePath $path
+}
+"#;
+
+async fn open_app(app: &tauri::AppHandle, path: &str) -> Result<(), String> {
+    let out = app
+        .shell()
+        .command("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", LAUNCH_SCRIPT])
+        .env("LAUNCH_PATH", path)
+        .output()
+        .await
+        .map_err(|e| format!("Launch error: {}", e))?;
+
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Launch error (code {:?}): {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    }
+}
 
 pub async fn execute(
     app: &tauri::AppHandle,
@@ -8,52 +54,63 @@ pub async fn execute(
     arguments: Vec<String>,
     reply: bool,
 ) -> Result<String, String> {
-    let shell = app.shell();
-    let command = shell.command(program).args(arguments);
+    if !arguments.is_empty() {
+        return Err("Denied: arguments not supported yet".to_string());
+    }
 
-    // Fire-and-forget: start the program and return right away
+    // Just open the app
     if !reply {
-        let (mut rx, _child) = command
-            .spawn()
-            .map_err(|e| format!("Shell command error: {}", e))?;
-
-        tauri::async_runtime::spawn(async move { while rx.recv().await.is_some() {} });
-
+        open_app(app, program).await?;
         return Ok(String::new());
     }
 
     // Wait for the program to finish and return what it printed
-    match command.output().await {
-        Ok(out) => {
-            if out.status.success() {
-                Ok(String::from_utf8(out.stdout)
-                    .unwrap_or_else(|_| "execute_failure: invalid utf8".to_string()))
-            } else {
-                Err(String::from_utf8(out.stderr).unwrap_or_else(|_| "N/A".to_string()))
-            }
-        }
-        Err(e) => Err(format!("Shell command error: {}", e)),
+    let out = app
+        .shell()
+        .command(program)
+        .output()
+        .await
+        .map_err(|e| format!("Shell command error: {}", e))?;
+
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!(
+            "Command failed (code {:?}): {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        ))
     }
 }
 
-pub fn execute_relay(
+pub async fn execute_relay(
     handle: tauri::AppHandle,
     wanted_program: &str,
     arguments: Vec<String>,
     reply: bool,
-) -> String {
-    let can_be_executed = is_execution_enabled(wanted_program);
-    let output;
-    if can_be_executed == Tier::Allowed {
-        output = tauri::async_runtime::block_on(async {
-            execute(&handle, wanted_program, arguments, reply).await
-        });
-    } else if can_be_executed == Tier::ConfirmEachTime {
-        // confirmation block
-        output = Ok(String::from("TODO"));
-    } else {
-        output = Ok(String::from("Denied"));
+) -> Result<String, String> {
+    if !arguments.is_empty() {
+        return Err("Arguments are not supported yet".to_string());
     }
 
-    output.unwrap_or_else(|e| e)
+    match is_execution_enabled(wanted_program) {
+        Tier::Allowed => {}
+        Tier::ConfirmEachTime => {
+            let program = wanted_program.to_string();
+            let button = tauri::async_runtime::spawn_blocking(move || {
+                create_notification("Open this app?", &program)
+                    .and_then(|response| response.button_id)
+            })
+            .await
+            .map_err(|e| format!("Confirmation prompt failed: {e}"))?
+            .ok_or("No response to the confirmation prompt")?;
+
+            if button != "Yes" {
+                return Err("You denied execution".to_string());
+            }
+        }
+        _ => return Err("Execution denied by policy".to_string()),
+    }
+
+    execute(&handle, wanted_program, arguments, reply).await
 }
