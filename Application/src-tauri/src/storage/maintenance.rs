@@ -1,4 +1,4 @@
-use crate::storage::database::{log_error, AppDatabase, PATH};
+use crate::storage::database::{AppDatabase, PATH, log_error};
 use chrono::{DateTime, Local, Utc};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -133,9 +133,11 @@ fn run_backup_if_due(db: &Db) {
 /// Checks once an hour. A backup only runs once 7 days have passed since the last one,
 /// so a PC that was off on the exact day still backs up the next time it is on.
 pub fn start_backup_thread(db: Db) {
-    std::thread::spawn(move || loop {
-        run_backup_if_due(&db);
-        std::thread::sleep(Duration::from_secs(3600));
+    std::thread::spawn(move || {
+        loop {
+            run_backup_if_due(&db);
+            std::thread::sleep(Duration::from_secs(3600));
+        }
     });
 }
 

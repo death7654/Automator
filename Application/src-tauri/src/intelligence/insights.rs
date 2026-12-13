@@ -22,20 +22,20 @@
 
 #![allow(dead_code)]
 
-use crate::storage::database::{log_error, AppDatabase, AppInfo, AppRow};
-use crate::intelligence::evaluation::{evaluate, tune_weights, EvalConfig, EvaluationReport};
-use crate::analytics::filtering::{filter_sessions, FilterConfig, FilterStats};
-use crate::intelligence::nlp::categorize_all;
-use crate::intelligence::persona::{build_persona, Persona};
-use crate::analytics::pipeline::{mine_rules, PipelineConfig};
-use crate::storage::policy::is_title_redacted;
-use crate::intelligence::recommender::{Recommendation, Recommender, Weights};
+use crate::analytics::filtering::{FilterConfig, FilterStats, filter_sessions};
+use crate::analytics::pipeline::{PipelineConfig, mine_rules};
 use crate::analytics::rules::RuleStats;
 use crate::analytics::transactions::build_transactions;
+use crate::intelligence::evaluation::{EvalConfig, EvaluationReport, evaluate, tune_weights};
+use crate::intelligence::nlp::categorize_all;
+use crate::intelligence::persona::{Persona, build_persona};
+use crate::intelligence::recommender::{Recommendation, Recommender, Weights};
+use crate::storage::database::{AppDatabase, AppInfo, AppRow, log_error};
+use crate::storage::policy::is_title_redacted;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -175,7 +175,10 @@ impl Default for ModelCache {
     }
 }
 
-fn app_views(apps: &HashMap<Uuid, AppInfo>, cats: &HashMap<Uuid, &'static str>) -> HashMap<Uuid, AppView> {
+fn app_views(
+    apps: &HashMap<Uuid, AppInfo>,
+    cats: &HashMap<Uuid, &'static str>,
+) -> HashMap<Uuid, AppView> {
     apps.iter()
         .map(|(id, info)| {
             (
@@ -199,11 +202,7 @@ fn view_of(names: &HashMap<Uuid, AppView>, id: &Uuid) -> AppView {
 }
 
 /// Runs the whole analysis on a copy of the data.
-pub fn compute(
-    rows: &[AppRow],
-    apps: &HashMap<Uuid, AppInfo>,
-    now: DateTime<Utc>,
-) -> ModelCache {
+pub fn compute(rows: &[AppRow], apps: &HashMap<Uuid, AppInfo>, now: DateTime<Utc>) -> ModelCache {
     let cfg = PipelineConfig::default();
     let ec = EvalConfig::default();
 
@@ -215,7 +214,10 @@ pub fn compute(
 
     // The persona may count time in sensitive apps (it only reports categories and hours),
     // so it uses the noise filter but keeps redacted sessions.
-    let persona_cfg = FilterConfig { exclude_redacted: false, ..cfg.filter.clone() };
+    let persona_cfg = FilterConfig {
+        exclude_redacted: false,
+        ..cfg.filter.clone()
+    };
     let (persona_rows, _) = filter_sessions(rows, apps, &persona_cfg);
     let persona = build_persona(&persona_rows, &cats);
 
@@ -223,7 +225,12 @@ pub fn compute(
     let recommender = if txs.is_empty() {
         None
     } else {
-        Some(Recommender::fit(&clean, &txs, mined.rules.clone(), tune.weights))
+        Some(Recommender::fit(
+            &clean,
+            &txs,
+            mined.rules.clone(),
+            tune.weights,
+        ))
     };
     let evaluation = evaluate(rows, apps, &cfg, &ec);
 
@@ -244,7 +251,10 @@ pub fn compute(
     let groups = suggest_groups(&mined.rules, &names);
 
     let (status, message) = if clean.is_empty() {
-        ("no_data", "No usable sessions yet. Use your computer normally and check back later.".to_string())
+        (
+            "no_data",
+            "No usable sessions yet. Use your computer normally and check back later.".to_string(),
+        )
     } else if txs.len() < cfg.min_transactions {
         (
             "learning",
@@ -278,7 +288,11 @@ pub fn compute(
         weights: tune.weights,
         weights_tuned: tune.tuned,
     };
-    ModelCache { insights, recommender, names }
+    ModelCache {
+        insights,
+        recommender,
+        names,
+    }
 }
 
 /// A subset is dropped when a larger group appeared in at least this share of its windows:
@@ -302,13 +316,24 @@ fn suggest_groups(
     let mut seen: HashSet<Vec<Uuid>> = HashSet::new();
     let mut cands: Vec<Cand> = Vec::new();
     for r in rules {
-        let mut set: Vec<Uuid> = r.antecedent.iter().chain(r.consequent.iter()).copied().collect();
+        let mut set: Vec<Uuid> = r
+            .antecedent
+            .iter()
+            .chain(r.consequent.iter())
+            .copied()
+            .collect();
         set.sort();
         set.dedup();
         if set.len() < 2 || set.len() > MAX_GROUP_SIZE || !seen.insert(set.clone()) {
             continue;
         }
-        cands.push(Cand { set, confidence: r.confidence, lift: r.lift, count: r.rule_count, support: r.support });
+        cands.push(Cand {
+            set,
+            confidence: r.confidence,
+            lift: r.lift,
+            count: r.rule_count,
+            support: r.support,
+        });
     }
     let covered = |small: &Cand| {
         cands.iter().any(|big| {
@@ -338,7 +363,11 @@ fn suggest_groups(
 /// The apps in the current working window: every session in the unbroken chain that ends at
 /// the present (no quiet gap longer than `cfg.gap`), plus the app in focus right now, after
 /// the same cleaning as the training data (noise apps, flicker and redacted apps removed).
-pub fn current_context(d: &AppDatabase, cfg: &PipelineConfig, now: DateTime<Utc>) -> BTreeSet<Uuid> {
+pub fn current_context(
+    d: &AppDatabase,
+    cfg: &PipelineConfig,
+    now: DateTime<Utc>,
+) -> BTreeSet<Uuid> {
     let mut frontier = d.current.as_ref().map(|c| c.started_at).unwrap_or(now);
     let mut recent: Vec<AppRow> = Vec::new();
     for r in d.app_usage.iter().rev() {
@@ -381,7 +410,11 @@ pub fn current_context_now(d: &AppDatabase) -> BTreeSet<Uuid> {
 fn reasons_for(rec: &Recommendation, hour: usize, names: &HashMap<Uuid, AppView>) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(r) = &rec.rule {
-        let with: Vec<String> = r.antecedent.iter().map(|i| view_of(names, i).name).collect();
+        let with: Vec<String> = r
+            .antecedent
+            .iter()
+            .map(|i| view_of(names, i).name)
+            .collect();
         out.push(format!(
             "Opened in {}% of the work sessions that include {} ({:.1}x more often than chance)",
             (r.confidence * 100.0).round() as u32,
@@ -419,32 +452,41 @@ impl InsightsState {
         let (tx, rx) = mpsc::channel::<()>();
         let job_cache = Arc::clone(&cache);
 
-        std::thread::spawn(move || loop {
-            // Copy the data and release the lock before doing any work.
-            let (rows, apps) = {
-                let d = db.lock().unwrap_or_else(|e| e.into_inner());
-                (d.app_usage.clone(), d.apps.clone())
-            };
-            match catch_unwind(AssertUnwindSafe(|| compute(&rows, &apps, Utc::now()))) {
-                Ok(model) => {
-                    let mut c = job_cache.lock().unwrap_or_else(|e| e.into_inner());
-                    *c = model;
+        std::thread::spawn(move || {
+            loop {
+                // Copy the data and release the lock before doing any work.
+                let (rows, apps) = {
+                    let d = db.lock().unwrap_or_else(|e| e.into_inner());
+                    (d.app_usage.clone(), d.apps.clone())
+                };
+                match catch_unwind(AssertUnwindSafe(|| compute(&rows, &apps, Utc::now()))) {
+                    Ok(model) => {
+                        let mut c = job_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        *c = model;
+                    }
+                    Err(_) => log_error("insights analysis panicked; keeping the previous result"),
                 }
-                Err(_) => log_error("insights analysis panicked; keeping the previous result"),
-            }
 
-            match rx.recv_timeout(REFRESH_EVERY) {
-                Ok(()) => while rx.try_recv().is_ok() {}, // merge queued requests into one run
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
+                match rx.recv_timeout(REFRESH_EVERY) {
+                    Ok(()) => while rx.try_recv().is_ok() {}, // merge queued requests into one run
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
             }
         });
 
-        Self { cache, refresh: Mutex::new(tx) }
+        Self {
+            cache,
+            refresh: Mutex::new(tx),
+        }
     }
 
     pub fn snapshot(&self) -> Insights {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).insights.clone()
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insights
+            .clone()
     }
 
     pub fn request_refresh(&self) {
@@ -459,7 +501,12 @@ impl InsightsState {
     }
 }
 
-pub fn recommend_from(c: &ModelCache, context: BTreeSet<Uuid>, hour: usize, k: usize) -> Recommendations {
+pub fn recommend_from(
+    c: &ModelCache,
+    context: BTreeSet<Uuid>,
+    hour: usize,
+    k: usize,
+) -> Recommendations {
     let hour = hour % 24;
     let context_views: Vec<AppView> = context
         .iter()
@@ -467,7 +514,12 @@ pub fn recommend_from(c: &ModelCache, context: BTreeSet<Uuid>, hour: usize, k: u
         .map(|i| view_of(&c.names, i))
         .collect();
     let Some(rec) = &c.recommender else {
-        return Recommendations { ready: false, hour: hour as u8, context: context_views, items: Vec::new() };
+        return Recommendations {
+            ready: false,
+            hour: hour as u8,
+            context: context_views,
+            items: Vec::new(),
+        };
     };
     let items = rec
         .recommend(&context, hour, k)
@@ -478,14 +530,19 @@ pub fn recommend_from(c: &ModelCache, context: BTreeSet<Uuid>, hour: usize, k: u
             reasons: reasons_for(r, hour, &c.names),
         })
         .collect();
-    Recommendations { ready: true, hour: hour as u8, context: context_views, items }
+    Recommendations {
+        ready: true,
+        hour: hour as u8,
+        context: context_views,
+        items,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::database::Session;
     use crate::analytics::pipeline::testkit::*;
+    use crate::storage::database::Session;
     use chrono::{Duration as Dur, TimeZone};
 
     fn model(days: i64) -> (Habits, ModelCache) {
@@ -523,16 +580,32 @@ mod tests {
         assert!(i.summary.filter.total == i.summary.sessions_total);
         assert!(!i.rules.is_empty());
         // names and categories are resolved
-        let r = i.rules.iter().find(|r| r.antecedent.len() == 1 && r.consequent.len() == 1
-            && r.antecedent[0].app_id == h.code && r.consequent[0].app_id == h.term).expect("code -> terminal");
+        let r = i
+            .rules
+            .iter()
+            .find(|r| {
+                r.antecedent.len() == 1
+                    && r.consequent.len() == 1
+                    && r.antecedent[0].app_id == h.code
+                    && r.consequent[0].app_id == h.term
+            })
+            .expect("code -> terminal");
         assert_eq!(r.antecedent[0].name, "Visual Studio Code");
         assert_eq!(r.antecedent[0].category, "Engineering");
         assert!((r.confidence - 1.0).abs() < 1e-9);
         // a suggested workspace holds the morning trio
         let trio: HashSet<Uuid> = [h.code, h.term, h.chrome].into();
-        assert!(i.groups.iter().any(|g| g.apps.iter().map(|a| a.app_id).collect::<HashSet<_>>() == trio));
+        assert!(
+            i.groups
+                .iter()
+                .any(|g| g.apps.iter().map(|a| a.app_id).collect::<HashSet<_>>() == trio)
+        );
         assert!(i.groups.len() <= MAX_GROUPS);
-        assert!(i.groups.iter().all(|g| g.apps.len() >= 2 && g.apps.len() <= MAX_GROUP_SIZE));
+        assert!(
+            i.groups
+                .iter()
+                .all(|g| g.apps.len() >= 2 && g.apps.len() <= MAX_GROUP_SIZE)
+        );
         // persona, evaluation, tuned weights
         assert!(i.persona.is_some());
         assert_eq!(i.evaluation.status, "ready");
@@ -542,21 +615,37 @@ mod tests {
 
     #[test]
     fn nested_groups_collapse_to_the_largest() {
-        let (a, b, c, d) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (a, b, c, d) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
         let names: HashMap<Uuid, AppView> = [a, b, c, d]
             .iter()
-            .map(|i| (*i, AppView { app_id: *i, name: i.to_string(), category: "Other".into() }))
+            .map(|i| {
+                (
+                    *i,
+                    AppView {
+                        app_id: *i,
+                        name: i.to_string(),
+                        category: "Other".into(),
+                    },
+                )
+            })
             .collect();
-        let rule = |ante: &[Uuid], cons: &[Uuid], count: usize, lift: f64| crate::analytics::rules::AssociationRule {
-            antecedent: ante.to_vec(),
-            consequent: cons.to_vec(),
-            support: 0.1,
-            confidence: 1.0,
-            lift,
-            rule_count: count,
-            antecedent_count: count,
-            consequent_count: count,
-            n_transactions: 100,
+        let rule = |ante: &[Uuid], cons: &[Uuid], count: usize, lift: f64| {
+            crate::analytics::rules::AssociationRule {
+                antecedent: ante.to_vec(),
+                consequent: cons.to_vec(),
+                support: 0.1,
+                confidence: 1.0,
+                lift,
+                rule_count: count,
+                antecedent_count: count,
+                consequent_count: count,
+                n_transactions: 100,
+            }
         };
         let rules = vec![
             rule(&[a], &[b], 20, 5.0),    // {a,b} in 20 windows
@@ -603,8 +692,17 @@ mod tests {
         let m = compute(&h.rows, &h.apps, Utc::now());
         let i = &m.insights;
         let mentions = |s: &str| s.contains("Signal");
-        assert!(i.rules.iter().all(|r| r.antecedent.iter().chain(&r.consequent).all(|a| !mentions(&a.name))));
-        assert!(i.groups.iter().all(|g| g.apps.iter().all(|a| !mentions(&a.name))));
+        assert!(i.rules.iter().all(|r| {
+            r.antecedent
+                .iter()
+                .chain(&r.consequent)
+                .all(|a| !mentions(&a.name))
+        }));
+        assert!(
+            i.groups
+                .iter()
+                .all(|g| g.apps.iter().all(|a| !mentions(&a.name)))
+        );
         let rec = recommend_from(&m, set(&[h.code]), 9, 20);
         assert!(rec.items.iter().all(|x| !mentions(&x.app.name)));
         // but its time still counts towards the persona's category totals, unnamed
@@ -625,7 +723,13 @@ mod tests {
         d.app_usage.push(row(h.term, at(25), 600, 0));
         d.app_usage.push(row(h.chrome, at(14), 240, 0));
         // code has been in focus for the last 9 minutes
-        d.current = Some(Session { app_id: h.code, title: None, started_at: at(9), last_tick: now, active_secs: 300 });
+        d.current = Some(Session {
+            app_id: h.code,
+            title: None,
+            started_at: at(9),
+            last_tick: now,
+            active_secs: 300,
+        });
 
         let ctx = current_context(&d, &cfg, now);
         assert_eq!(ctx, set(&[h.term, h.chrome, h.code])); // slack is out of the window
@@ -642,11 +746,18 @@ mod tests {
         let secret = app("Signal", "signal.exe");
         d.apps.insert(secret.app_id, secret.clone());
         let now = Utc.with_ymd_and_hms(2026, 12, 20, 10, 0, 0).unwrap();
-        d.app_usage.push(row(h.term, now - Dur::minutes(20), 600, 0));
+        d.app_usage
+            .push(row(h.term, now - Dur::minutes(20), 600, 0));
         // 3-second flicker of chrome
         d.app_usage.push(row(h.chrome, now - Dur::minutes(8), 3, 0));
         // currently in Signal
-        d.current = Some(Session { app_id: secret.app_id, title: None, started_at: now - Dur::minutes(5), last_tick: now, active_secs: 200 });
+        d.current = Some(Session {
+            app_id: secret.app_id,
+            title: None,
+            started_at: now - Dur::minutes(5),
+            last_tick: now,
+            active_secs: 200,
+        });
         let ctx = current_context(&d, &PipelineConfig::default(), now);
         assert_eq!(ctx, set(&[h.term]));
     }

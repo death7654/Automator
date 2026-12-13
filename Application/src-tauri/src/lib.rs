@@ -8,12 +8,12 @@ use storage::{database, maintenance, policy};
 use system::{execution, monitor};
 
 use chrono::{DateTime, Local, Timelike, Utc};
-use storage::database::{AppDatabase, AppInfo};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use storage::database::{AppDatabase, AppInfo};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -139,27 +139,23 @@ fn list_apps(db: State<'_, Db>) -> Vec<AppInfo> {
 }
 
 #[tauri::command]
-fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) -> Result<(), String> {
+async fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) -> Result<(), String> {
     // copy what we need and release the lock before launching
     let (path, name) = {
         let d = db.lock().unwrap();
         let app = d.apps.get(&app_id).ok_or("Unknown app")?;
         (
-            app.executable_path.clone().ok_or("This app has no saved path")?,
+            app.executable_path
+                .clone()
+                .ok_or("This app has no saved path")?,
             app.application_name.clone(),
         )
     };
 
-    match policy::is_execution_enabled(&path) {
-        policy::Tier::Never => return Err(format!("{} is on the blocked list", name)),
-        policy::Tier::ConfirmEachTime => {
-            return Err(format!("{} needs confirmation, which isn't built yet", name))
-        }
-        policy::Tier::Allowed => {}
-    }
-
-    let _ = execution::execute_relay(handle, &path, Vec::new(), false);
-    Ok(())
+    execution::execute_relay(handle, &path, Vec::new(), false)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("Could not open {name}: {e}"))
 }
 
 #[tauri::command]

@@ -35,7 +35,11 @@ pub struct HourSlice {
 }
 
 /// Splits [start, end) at local hour boundaries. An empty or reversed range gives nothing.
-pub fn split_by_hour(start: DateTime<Utc>, end: DateTime<Utc>, tz_offset_min: i16) -> Vec<HourSlice> {
+pub fn split_by_hour(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    tz_offset_min: i16,
+) -> Vec<HourSlice> {
     let mut t = to_local(start, tz_offset_min);
     let end = to_local(end, tz_offset_min);
     let mut out = Vec::new();

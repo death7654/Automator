@@ -33,24 +33,68 @@ const LEXICON: [(&str, &[&str]); 5] = [
     (
         "Engineering",
         &[
-            "code", "vscode", "studio", "terminal", "powershell", "pwsh", "cmd", "ghostty", "git",
-            "github", "gitlab", "gitkraken", "idea", "intellij", "pycharm", "webstorm", "clion",
-            "goland", "rider", "docker", "postman", "sublime", "vim", "neovim", "devenv", "wsl",
-            "bash", "cursor", "wezterm", "alacritty",
+            "code",
+            "vscode",
+            "studio",
+            "terminal",
+            "powershell",
+            "pwsh",
+            "cmd",
+            "ghostty",
+            "git",
+            "github",
+            "gitlab",
+            "gitkraken",
+            "idea",
+            "intellij",
+            "pycharm",
+            "webstorm",
+            "clion",
+            "goland",
+            "rider",
+            "docker",
+            "postman",
+            "sublime",
+            "vim",
+            "neovim",
+            "devenv",
+            "wsl",
+            "bash",
+            "cursor",
+            "wezterm",
+            "alacritty",
         ],
     ),
     (
         "Design",
         &[
-            "figma", "photoshop", "illustrator", "sketch", "blender", "canva", "affinity",
-            "premiere", "davinci", "inkscape", "gimp",
+            "figma",
+            "photoshop",
+            "illustrator",
+            "sketch",
+            "blender",
+            "canva",
+            "affinity",
+            "premiere",
+            "davinci",
+            "inkscape",
+            "gimp",
         ],
     ),
     (
         "Comms",
         &[
-            "slack", "teams", "zoom", "outlook", "discord", "whatsapp", "telegram", "mail",
-            "skype", "thunderbird", "signal",
+            "slack",
+            "teams",
+            "zoom",
+            "outlook",
+            "discord",
+            "whatsapp",
+            "telegram",
+            "mail",
+            "skype",
+            "thunderbird",
+            "signal",
         ],
     ),
     (
@@ -62,7 +106,9 @@ const LEXICON: [(&str, &[&str]); 5] = [
     ),
     (
         "Web",
-        &["chrome", "edge", "firefox", "brave", "opera", "browser", "safari"],
+        &[
+            "chrome", "edge", "firefox", "brave", "opera", "browser", "safari",
+        ],
     ),
 ];
 
@@ -165,7 +211,10 @@ pub fn classify(app_name: &str, exe_name: &str, titles: &[&str]) -> Classificati
         }
     }
     if best.1 > 0 {
-        return Classification { category: best.0, score: best.1 };
+        return Classification {
+            category: best.0,
+            score: best.1,
+        };
     }
 
     // The name gave no clue: let titles vote, one point per keyword per title.
@@ -181,12 +230,18 @@ pub fn classify(app_name: &str, exe_name: &str, titles: &[&str]) -> Classificati
             best = (category, totals[i]);
         }
     }
-    Classification { category: best.0, score: best.1 }
+    Classification {
+        category: best.0,
+        score: best.1,
+    }
 }
 
 /// Maps a stored category string to its canonical spelling, if it is one we know.
 pub fn canonical_category(raw: &str) -> Option<&'static str> {
-    CATEGORIES.iter().copied().find(|c| c.eq_ignore_ascii_case(raw.trim()))
+    CATEGORIES
+        .iter()
+        .copied()
+        .find(|c| c.eq_ignore_ascii_case(raw.trim()))
 }
 
 /// The category for an app: the one saved in apps.csv if it is valid, otherwise classified.
@@ -207,7 +262,9 @@ pub fn recent_titles(rows: &[AppRow], per_app: usize) -> HashMap<Uuid, Vec<Strin
         if r.redacted {
             continue;
         }
-        let Some(t) = r.window_title.as_deref() else { continue };
+        let Some(t) = r.window_title.as_deref() else {
+            continue;
+        };
         let t = t.trim();
         if t.is_empty() || t.eq_ignore_ascii_case("redacted") {
             continue;
@@ -283,21 +340,30 @@ mod tests {
     #[test]
     fn short_keywords_need_an_exact_word() {
         // "code" must not match inside another word, "vim" must not match "vimeo"
-        assert_eq!(classify("Barcode Scanner", "barcode.exe", &[]).category, "Other");
+        assert_eq!(
+            classify("Barcode Scanner", "barcode.exe", &[]).category,
+            "Other"
+        );
         assert_eq!(classify("Vimeo Player", "vimeo.exe", &[]).category, "Other");
         assert_eq!(classify("Vim", "vim.exe", &[]).category, "Engineering");
     }
 
     #[test]
     fn long_keywords_match_word_prefixes() {
-        assert_eq!(classify("Terminals", "terminals.exe", &[]).category, "Engineering");
+        assert_eq!(
+            classify("Terminals", "terminals.exe", &[]).category,
+            "Engineering"
+        );
     }
 
     #[test]
     fn name_beats_titles() {
         // A browser showing a code page is still a browser.
         let titles = ["github pull request", "rust code review", "git diff"];
-        assert_eq!(classify("Google Chrome", "chrome.exe", &titles).category, "Web");
+        assert_eq!(
+            classify("Google Chrome", "chrome.exe", &titles).category,
+            "Web"
+        );
     }
 
     #[test]
@@ -309,7 +375,10 @@ mod tests {
 
         // one stray keyword is not enough
         let weak = ["notes about the spotify launch"];
-        assert_eq!(classify("Mystery Tool", "mystery.exe", &weak).category, "Other");
+        assert_eq!(
+            classify("Mystery Tool", "mystery.exe", &weak).category,
+            "Other"
+        );
     }
 
     #[test]

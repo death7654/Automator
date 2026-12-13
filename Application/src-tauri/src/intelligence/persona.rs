@@ -14,9 +14,9 @@
 
 #![allow(dead_code)]
 
-use crate::storage::database::AppRow;
-use crate::intelligence::nlp::CATEGORIES;
 use crate::analytics::timeslots::split_by_hour;
+use crate::intelligence::nlp::CATEGORIES;
+use crate::storage::database::AppRow;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -75,7 +75,12 @@ fn day_part(hour: usize) -> usize {
     }
 }
 const PART_NAME: [&str; 4] = ["morning", "afternoon", "evening", "night"];
-const PART_TITLE: [&str; 4] = ["Early bird", "Daytime worker", "Evening worker", "Night owl"];
+const PART_TITLE: [&str; 4] = [
+    "Early bird",
+    "Daytime worker",
+    "Evening worker",
+    "Night owl",
+];
 
 fn hhmm(h: usize) -> String {
     format!("{:02}:00", h % 24)
@@ -87,7 +92,10 @@ fn pct(x: f64) -> u32 {
 
 /// Builds the persona from cleaned sessions. `category_of` maps app ids to categories (see
 /// nlp::categorize_all); apps missing from it count as "Other". Returns None without data.
-pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>) -> Option<Persona> {
+pub fn build_persona(
+    rows: &[AppRow],
+    category_of: &HashMap<Uuid, &'static str>,
+) -> Option<Persona> {
     let rows: Vec<&AppRow> = rows.iter().filter(|r| r.duration_secs > 0).collect();
     if rows.is_empty() {
         return None;
@@ -119,11 +127,11 @@ pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>)
     for (h, secs) in hourly.iter().enumerate() {
         parts[day_part(h)] += secs;
     }
-    let (top_part, top_secs) = parts
-        .iter()
-        .copied()
-        .enumerate()
-        .fold((0, 0.0), |best, cur| if cur.1 > best.1 { cur } else { best });
+    let (top_part, top_secs) =
+        parts.iter().copied().enumerate().fold(
+            (0, 0.0),
+            |best, cur| if cur.1 > best.1 { cur } else { best },
+        );
     let top_share = top_secs / total;
     let chronotype = if top_share >= CHRONOTYPE_MIN_SHARE {
         PART_TITLE[top_part].to_string()
@@ -134,12 +142,17 @@ pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>)
     // busiest consecutive PEAK_WINDOW_HOURS hours (wrapping past midnight)
     // Windows with the same total (common when all activity sits in one hour) are separated
     // by how busy their middle hour is, so the window is centred on the real peak.
-    let window_total = |s: usize| (0..PEAK_WINDOW_HOURS).map(|i| hourly[(s + i) % 24]).sum::<f64>();
+    let window_total = |s: usize| {
+        (0..PEAK_WINDOW_HOURS)
+            .map(|i| hourly[(s + i) % 24])
+            .sum::<f64>()
+    };
     let mut peak_start = 0;
     let mut best_key = (-1.0_f64, -1.0_f64);
     for s in 0..24 {
         let key = (window_total(s), hourly[(s + PEAK_WINDOW_HOURS / 2) % 24]);
-        let better = key.0 > best_key.0 + 1e-6 || ((key.0 - best_key.0).abs() <= 1e-6 && key.1 > best_key.1);
+        let better =
+            key.0 > best_key.0 + 1e-6 || ((key.0 - best_key.0).abs() <= 1e-6 && key.1 > best_key.1);
         if better {
             best_key = key;
             peak_start = s;
@@ -158,7 +171,11 @@ pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>)
             })
         })
         .collect();
-    shares.sort_by(|a, b| b.share.total_cmp(&a.share).then_with(|| a.category.cmp(&b.category)));
+    shares.sort_by(|a, b| {
+        b.share
+            .total_cmp(&a.share)
+            .then_with(|| a.category.cmp(&b.category))
+    });
     let dominant = shares
         .iter()
         .find(|s| s.category != "Other" && s.share >= DOMINANT_MIN_SHARE)
@@ -207,7 +224,11 @@ pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>)
         PART_NAME[top_part]
     );
     let work_detail = match shares.first() {
-        Some(s) => format!("{}% of your time goes to {} apps.", pct(s.share), s.category),
+        Some(s) => format!(
+            "{}% of your time goes to {} apps.",
+            pct(s.share),
+            s.category
+        ),
         None => String::new(),
     };
     let focus_detail = format!(
@@ -215,7 +236,10 @@ pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>)
         switches_per_hour,
         fmt_secs(median)
     );
-    let weekend_detail = format!("{}% of your tracked time falls on weekends.", pct(weekend_share));
+    let weekend_detail = format!(
+        "{}% of your tracked time falls on weekends.",
+        pct(weekend_share)
+    );
 
     let summary = format!(
         "{} with {} work. You are busiest between {} and {}, and your style is {}.",
@@ -224,7 +248,11 @@ pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>)
         } else {
             format!("You work mostly in the {}", PART_NAME[top_part])
         },
-        if dominant == "Mixed" { "mixed".to_string() } else { dominant.to_lowercase() },
+        if dominant == "Mixed" {
+            "mixed".to_string()
+        } else {
+            dominant.to_lowercase()
+        },
         hhmm(peak_start),
         hhmm(peak_end),
         focus_style.to_lowercase()
@@ -247,10 +275,22 @@ pub fn build_persona(rows: &[AppRow], category_of: &HashMap<Uuid, &'static str>)
         total_secs: total.round() as u64,
         confidence,
         traits: vec![
-            Trait { label: chronotype, detail: rhythm_detail },
-            Trait { label: dominant, detail: work_detail },
-            Trait { label: focus_style, detail: focus_detail },
-            Trait { label: "Weekends".to_string(), detail: weekend_detail },
+            Trait {
+                label: chronotype,
+                detail: rhythm_detail,
+            },
+            Trait {
+                label: dominant,
+                detail: work_detail,
+            },
+            Trait {
+                label: focus_style,
+                detail: focus_detail,
+            },
+            Trait {
+                label: "Weekends".to_string(),
+                detail: weekend_detail,
+            },
         ],
     })
 }
@@ -286,13 +326,21 @@ mod tests {
         let p = build_persona(&h.rows, &cats(&h)).expect("persona");
         // Mornings 09-12 are the most active block, mostly Engineering apps
         assert_eq!(p.dominant_category, "Engineering");
-        assert!(p.peak_start_hour >= 8 && p.peak_start_hour <= 10, "peak {}", p.peak_start_hour);
+        assert!(
+            p.peak_start_hour >= 8 && p.peak_start_hour <= 10,
+            "peak {}",
+            p.peak_start_hour
+        );
         assert_eq!(p.days_observed, 28);
         assert_eq!(p.confidence, "high");
         // shares are a distribution
         let sum: f64 = p.category_shares.iter().map(|s| s.share).sum();
         assert!((sum - 1.0).abs() < 1e-9);
-        assert!(p.category_shares.windows(2).all(|w| w[0].share >= w[1].share));
+        assert!(
+            p.category_shares
+                .windows(2)
+                .all(|w| w[0].share >= w[1].share)
+        );
         assert!(p.title.to_lowercase().contains("engineering"));
         assert_eq!(p.traits.len(), 4);
         assert!(p.weekend_share > 0.0 && p.weekend_share < 0.5); // only the evening block
@@ -337,13 +385,25 @@ mod tests {
         let map: HashMap<Uuid, &'static str> = [(a.app_id, "Engineering")].into();
         let t0 = Utc.with_ymd_and_hms(2026, 12, 7, 9, 0, 0).unwrap();
         // 3 long sessions in 3 hours -> 1 switch per hour
-        let calm: Vec<AppRow> = (0..3).map(|i| row(a.app_id, t0 + Duration::hours(i), 3500, 0)).collect();
-        assert_eq!(build_persona(&calm, &map).unwrap().focus_style, "Deep focus");
+        let calm: Vec<AppRow> = (0..3)
+            .map(|i| row(a.app_id, t0 + Duration::hours(i), 3500, 0))
+            .collect();
+        assert_eq!(
+            build_persona(&calm, &map).unwrap().focus_style,
+            "Deep focus"
+        );
         // 120 two-minute sessions back to back -> 30 switches per hour
-        let busy: Vec<AppRow> = (0..120).map(|i| row(a.app_id, t0 + Duration::seconds(i * 120), 120, 0)).collect();
-        assert_eq!(build_persona(&busy, &map).unwrap().focus_style, "Context switcher");
+        let busy: Vec<AppRow> = (0..120)
+            .map(|i| row(a.app_id, t0 + Duration::seconds(i * 120), 120, 0))
+            .collect();
+        assert_eq!(
+            build_persona(&busy, &map).unwrap().focus_style,
+            "Context switcher"
+        );
         // 20 per hour is in between
-        let mid: Vec<AppRow> = (0..60).map(|i| row(a.app_id, t0 + Duration::seconds(i * 180), 180, 0)).collect();
+        let mid: Vec<AppRow> = (0..60)
+            .map(|i| row(a.app_id, t0 + Duration::seconds(i * 180), 180, 0))
+            .collect();
         assert_eq!(build_persona(&mid, &map).unwrap().focus_style, "Balanced");
     }
 
@@ -353,7 +413,9 @@ mod tests {
         let map: HashMap<Uuid, &'static str> = [(a.app_id, "Other")].into();
         let t0 = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
         // one hour in each of 24 hours
-        let rows: Vec<AppRow> = (0..24).map(|h| row(a.app_id, t0 + Duration::hours(h), 3000, 0)).collect();
+        let rows: Vec<AppRow> = (0..24)
+            .map(|h| row(a.app_id, t0 + Duration::hours(h), 3000, 0))
+            .collect();
         let p = build_persona(&rows, &map).unwrap();
         assert_eq!(p.chronotype, "Steady through the day");
         assert_eq!(p.dominant_category, "Mixed");
@@ -367,7 +429,11 @@ mod tests {
         let p = build_persona(&h.rows, &cats(&h)).unwrap();
         let text = format!("{:?}", p);
         for a in h.apps.values() {
-            assert!(!text.contains(&a.application_name), "persona leaked {}", a.application_name);
+            assert!(
+                !text.contains(&a.application_name),
+                "persona leaked {}",
+                a.application_name
+            );
         }
     }
 }

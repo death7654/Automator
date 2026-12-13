@@ -20,10 +20,10 @@
 
 #![allow(dead_code)]
 
-use crate::storage::database::AppRow;
 use crate::analytics::rules::AssociationRule;
 use crate::analytics::timeslots::split_by_hour;
 use crate::analytics::transactions::Transaction;
+use crate::storage::database::AppRow;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
@@ -36,13 +36,21 @@ pub struct Weights {
 
 impl Default for Weights {
     fn default() -> Self {
-        Self { rules: 0.6, time: 0.3, popularity: 0.1 }
+        Self {
+            rules: 0.6,
+            time: 0.3,
+            popularity: 0.1,
+        }
     }
 }
 
 impl Weights {
     pub const fn new(rules: f64, time: f64, popularity: f64) -> Self {
-        Self { rules, time, popularity }
+        Self {
+            rules,
+            time,
+            popularity,
+        }
     }
 }
 
@@ -67,7 +75,9 @@ impl HourlyProfile {
     /// 0 to 1: how typical `hour` is for `app`. Uses the hour and half of each neighbour,
     /// so a habit at 09:50 still counts for 10:00. 0 if the app has no history.
     pub fn affinity(&self, app: &Uuid, hour: usize) -> f64 {
-        let Some(v) = self.by_app.get(app) else { return 0.0 };
+        let Some(v) = self.by_app.get(app) else {
+            return 0.0;
+        };
         let smooth = |h: usize| v[h] + 0.5 * (v[(h + 23) % 24] + v[(h + 1) % 24]);
         let peak = (0..24).map(smooth).fold(0.0_f64, f64::max);
         if peak <= 0.0 {
@@ -142,7 +152,12 @@ impl Recommender {
         self.popularity.contains_key(app)
     }
 
-    pub fn recommend(&self, context: &BTreeSet<Uuid>, hour: usize, k: usize) -> Vec<Recommendation> {
+    pub fn recommend(
+        &self,
+        context: &BTreeSet<Uuid>,
+        hour: usize,
+        k: usize,
+    ) -> Vec<Recommendation> {
         self.recommend_with(&self.weights, context, hour, k)
     }
 
@@ -187,9 +202,14 @@ impl Recommender {
             }
             let rule = best.get(c).copied();
             let rule_score = rule.map(|r| r.confidence).unwrap_or(0.0);
-            let time_score = if w.time > 0.0 { self.profile.affinity(c, hour) } else { 0.0 };
+            let time_score = if w.time > 0.0 {
+                self.profile.affinity(c, hour)
+            } else {
+                0.0
+            };
             let popularity_score = self.popularity.get(c).copied().unwrap_or(0.0);
-            let score = w.rules * rule_score + w.time * time_score + w.popularity * popularity_score;
+            let score =
+                w.rules * rule_score + w.time * time_score + w.popularity * popularity_score;
             if score > 0.0 {
                 out.push(Recommendation {
                     app_id: *c,
@@ -205,7 +225,11 @@ impl Recommender {
                 });
             }
         }
-        out.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.app_id.cmp(&b.app_id)));
+        out.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.app_id.cmp(&b.app_id))
+        });
         out.truncate(k);
         out
     }
@@ -214,9 +238,9 @@ impl Recommender {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analytics::pipeline::testkit::*;
-    use crate::analytics::pipeline::{mine_rules, PipelineConfig};
     use crate::analytics::filtering::prepare_transactions;
+    use crate::analytics::pipeline::testkit::*;
+    use crate::analytics::pipeline::{PipelineConfig, mine_rules};
     use chrono::{TimeZone, Utc};
 
     fn fitted(days: i64, w: Weights) -> (Habits, Recommender) {
@@ -254,7 +278,10 @@ mod tests {
         let ctx = set(&[h.code]);
         let top = rec.recommend(&ctx, 9, 2);
         let ids: Vec<Uuid> = top.iter().map(|r| r.app_id).collect();
-        assert!(ids.contains(&h.term) && ids.contains(&h.chrome), "got {ids:?}");
+        assert!(
+            ids.contains(&h.term) && ids.contains(&h.chrome),
+            "got {ids:?}"
+        );
         let r = &top[0];
         assert!(r.rule.is_some());
         assert_eq!(r.rule.as_ref().unwrap().antecedent, vec![h.code]);
@@ -275,7 +302,10 @@ mod tests {
         assert!([h.code, h.term, h.chrome].contains(&morning[0].app_id));
         let night = rec.recommend(&BTreeSet::new(), 20, 2);
         let ids: Vec<Uuid> = night.iter().map(|r| r.app_id).collect();
-        assert!(ids.contains(&h.obsidian) && ids.contains(&h.spotify), "got {ids:?}");
+        assert!(
+            ids.contains(&h.obsidian) && ids.contains(&h.spotify),
+            "got {ids:?}"
+        );
     }
 
     #[test]

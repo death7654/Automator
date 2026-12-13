@@ -91,9 +91,10 @@ pub const CONFIRM_EXECUTABLES: &[&str] = &[
     "ssh.exe",
     "curl.exe",
     "msbuild.exe",
+    "windowsterminal.exe",
 ];
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Debug)]
 pub enum Tier {
     Allowed,
     ConfirmEachTime,

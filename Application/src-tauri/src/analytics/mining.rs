@@ -79,11 +79,7 @@ pub fn min_count_for(n_transactions: usize, min_support: f64) -> usize {
         return 1;
     }
     let raw = (min_support * n_transactions as f64 - 1e-9).ceil();
-    if raw < 1.0 {
-        1
-    } else {
-        raw as usize
-    }
+    if raw < 1.0 { 1 } else { raw as usize }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -257,10 +253,7 @@ where
 
     // Keep frequent items, most frequent first (ties broken by item order so the result
     // does not depend on HashMap iteration order).
-    let mut ranked: Vec<(&T, usize)> = freq
-        .into_iter()
-        .filter(|&(_, c)| c >= min_count)
-        .collect();
+    let mut ranked: Vec<(&T, usize)> = freq.into_iter().filter(|&(_, c)| c >= min_count).collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
     if ranked.is_empty() {
         return empty;
@@ -338,7 +331,9 @@ mod tests {
     ) -> BTreeMap<Vec<u32>, usize> {
         let mut out = BTreeMap::new();
         for mask in 1u32..(1u32 << n_items) {
-            let set: Vec<u32> = (0..n_items).filter(|i| (mask & (1u32 << *i)) != 0).collect();
+            let set: Vec<u32> = (0..n_items)
+                .filter(|i| (mask & (1u32 << *i)) != 0)
+                .collect();
             if set.len() > max_len {
                 continue;
             }
@@ -475,7 +470,9 @@ mod tests {
             let txs: Vec<Vec<u32>> = (0..n_tx)
                 .map(|_| {
                     let len = 1 + (rng.next() % 6) as usize;
-                    (0..len).map(|_| (rng.next() % n_items as u64) as u32).collect()
+                    (0..len)
+                        .map(|_| (rng.next() % n_items as u64) as u32)
+                        .collect()
                 })
                 .collect();
 
@@ -515,7 +512,11 @@ mod tests {
 
         let mut want_items = vec![code, chrome, term];
         want_items.sort();
-        let triple = r.itemsets.iter().find(|s| s.items.len() == 3).expect("3-app set");
+        let triple = r
+            .itemsets
+            .iter()
+            .find(|s| s.items.len() == 3)
+            .expect("3-app set");
         assert_eq!(triple.items, want_items);
         assert_eq!(triple.count, 2);
     }

@@ -31,12 +31,12 @@
 
 #![allow(dead_code)]
 
-use crate::storage::database::{AppInfo, AppRow};
 use crate::analytics::filtering::filter_sessions;
-use crate::analytics::pipeline::{mine_rules, MinedRules, PipelineConfig};
-use crate::intelligence::recommender::{Recommender, Weights};
+use crate::analytics::pipeline::{MinedRules, PipelineConfig, mine_rules};
 use crate::analytics::timeslots::local_hour;
-use crate::analytics::transactions::{build_transactions, Transaction};
+use crate::analytics::transactions::{Transaction, build_transactions};
+use crate::intelligence::recommender::{Recommender, Weights};
+use crate::storage::database::{AppInfo, AppRow};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
@@ -137,11 +137,18 @@ struct Case {
 
 /// Timezone of the most recent session, used to put window start times on the local clock.
 fn local_tz(rows: &[AppRow]) -> i16 {
-    rows.iter().max_by_key(|r| r.started_at).map(|r| r.tz_offset_min).unwrap_or(0)
+    rows.iter()
+        .max_by_key(|r| r.started_at)
+        .map(|r| r.tz_offset_min)
+        .unwrap_or(0)
 }
 
 fn sorted_by_start(mut txs: Vec<Transaction>) -> Vec<Transaction> {
-    txs.sort_by(|a, b| a.started_at.cmp(&b.started_at).then_with(|| a.device_id.cmp(&b.device_id)));
+    txs.sort_by(|a, b| {
+        a.started_at
+            .cmp(&b.started_at)
+            .then_with(|| a.device_id.cmp(&b.device_id))
+    });
     txs
 }
 
@@ -152,10 +159,18 @@ fn split_time(txs: &[Transaction], fraction: f64) -> (&[Transaction], &[Transact
 }
 
 fn rows_before<'a>(rows: &'a [AppRow], cutoff: chrono::DateTime<chrono::Utc>) -> Vec<AppRow> {
-    rows.iter().filter(|r| r.started_at < cutoff).cloned().collect()
+    rows.iter()
+        .filter(|r| r.started_at < cutoff)
+        .cloned()
+        .collect()
 }
 
-fn fit_on(rows: &[AppRow], txs: &[Transaction], cfg: &PipelineConfig, w: Weights) -> (Recommender, MinedRules) {
+fn fit_on(
+    rows: &[AppRow],
+    txs: &[Transaction],
+    cfg: &PipelineConfig,
+    w: Weights,
+) -> (Recommender, MinedRules) {
     let mined = mine_rules(txs, cfg);
     let rec = Recommender::fit(rows, txs, mined.rules.clone(), w);
     (rec, mined)
@@ -178,7 +193,11 @@ fn make_cases(test: &[Transaction], rec: &Recommender, tz: i16) -> (Vec<Case>, u
             }
             let mut context = t.items.clone();
             context.remove(target);
-            cases.push(Case { context, target: *target, hour });
+            cases.push(Case {
+                context,
+                target: *target,
+                hour,
+            });
         }
     }
     (cases, skipped)
@@ -231,7 +250,11 @@ fn weight_grid() -> Vec<Weights> {
     let mut out = Vec::new();
     for r in 0..=4 {
         for t in 0..=(4 - r) {
-            out.push(Weights::new(r as f64 / 4.0, t as f64 / 4.0, (4 - r - t) as f64 / 4.0));
+            out.push(Weights::new(
+                r as f64 / 4.0,
+                t as f64 / 4.0,
+                (4 - r - t) as f64 / 4.0,
+            ));
         }
     }
     out
@@ -245,7 +268,11 @@ fn dist_to_default(w: &Weights) -> f64 {
 /// Picks recommender weights using only `clean_rows`: fit on the older 80% of their
 /// windows, choose the weights that do best on the newer 20%.
 pub fn tune_weights(clean_rows: &[AppRow], cfg: &PipelineConfig, ec: &EvalConfig) -> TuneInfo {
-    let untuned = |cases| TuneInfo { weights: Weights::default(), tuned: false, validation_cases: cases };
+    let untuned = |cases| TuneInfo {
+        weights: Weights::default(),
+        tuned: false,
+        validation_cases: cases,
+    };
 
     let txs = sorted_by_start(build_transactions(clean_rows, cfg.gap));
     let (fit_txs, val_txs) = split_time(&txs, 0.8);
@@ -282,10 +309,18 @@ pub fn tune_weights(clean_rows: &[AppRow], cfg: &PipelineConfig, ec: &EvalConfig
         }
     }
     let weights = best.map(|b| b.0).unwrap_or_default();
-    TuneInfo { weights, tuned: true, validation_cases: cases.len() }
+    TuneInfo {
+        weights,
+        tuned: true,
+        validation_cases: cases.len(),
+    }
 }
 
-fn check_rules(mined: &MinedRules, test: &[Transaction], min_applicable: usize) -> Option<RuleCheck> {
+fn check_rules(
+    mined: &MinedRules,
+    test: &[Transaction],
+    min_applicable: usize,
+) -> Option<RuleCheck> {
     let mut checked = 0usize;
     let (mut train_sum, mut held_sum) = (0.0, 0.0);
     for r in &mined.rules {
@@ -395,12 +430,20 @@ mod tests {
 
     fn run(days: i64, seed: u64) -> (Habits, EvaluationReport) {
         let h = habits(days, seed);
-        let r = evaluate(&h.rows, &h.apps, &PipelineConfig::default(), &EvalConfig::default());
+        let r = evaluate(
+            &h.rows,
+            &h.apps,
+            &PipelineConfig::default(),
+            &EvalConfig::default(),
+        );
         (h, r)
     }
 
     fn model<'a>(r: &'a EvaluationReport, name: &str) -> &'a ModelScore {
-        r.models.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no model {name}"))
+        r.models
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("no model {name}"))
     }
 
     #[test]
@@ -412,7 +455,12 @@ mod tests {
 
     #[test]
     fn no_rows_is_not_a_crash() {
-        let r = evaluate(&[], &HashMap::new(), &PipelineConfig::default(), &EvalConfig::default());
+        let r = evaluate(
+            &[],
+            &HashMap::new(),
+            &PipelineConfig::default(),
+            &EvalConfig::default(),
+        );
         assert_eq!(r.status, "not_enough_data");
     }
 
@@ -423,7 +471,10 @@ mod tests {
         assert!(r.n_cases >= 15);
         let full = model(&r, "Rules + time + popularity");
         let pop = model(&r, "Most popular apps");
-        assert!(full.hit_at_k > pop.hit_at_k + 0.15, "full {full:?} vs pop {pop:?}");
+        assert!(
+            full.hit_at_k > pop.hit_at_k + 0.15,
+            "full {full:?} vs pop {pop:?}"
+        );
         assert!(full.hit_at_k > 0.8);
         for m in &r.models {
             assert!((0.0..=1.0).contains(&m.hit_at_1) && (0.0..=1.0).contains(&m.hit_at_k));
@@ -456,8 +507,18 @@ mod tests {
     #[test]
     fn evaluation_is_deterministic() {
         let h = habits(45, 8);
-        let a = evaluate(&h.rows, &h.apps, &PipelineConfig::default(), &EvalConfig::default());
-        let b = evaluate(&h.rows, &h.apps, &PipelineConfig::default(), &EvalConfig::default());
+        let a = evaluate(
+            &h.rows,
+            &h.apps,
+            &PipelineConfig::default(),
+            &EvalConfig::default(),
+        );
+        let b = evaluate(
+            &h.rows,
+            &h.apps,
+            &PipelineConfig::default(),
+            &EvalConfig::default(),
+        );
         assert_eq!(a, b);
     }
 
@@ -486,7 +547,12 @@ mod tests {
             h.rows.push(row(h.code, t + Duration::seconds(320), 300, 0));
         }
         h.apps.insert(newcomer.app_id, newcomer);
-        let r = evaluate(&h.rows, &h.apps, &PipelineConfig::default(), &EvalConfig::default());
+        let r = evaluate(
+            &h.rows,
+            &h.apps,
+            &PipelineConfig::default(),
+            &EvalConfig::default(),
+        );
         assert_eq!(r.status, "ready");
         assert!(r.n_skipped_unseen >= 1);
     }
@@ -526,14 +592,17 @@ mod tests {
     fn pure_noise_gets_no_credit() {
         // Eight apps used at random times with no habits: nothing to learn, so the model
         // must not look much better than just suggesting the popular apps.
-        let list: Vec<_> = (0..8).map(|i| app(&format!("Tool {i}"), &format!("tool{i}.exe"))).collect();
+        let list: Vec<_> = (0..8)
+            .map(|i| app(&format!("Tool {i}"), &format!("tool{i}.exe")))
+            .collect();
         let apps = apps_of(&list.iter().collect::<Vec<_>>());
         let mut rng = Lcg(99);
         let day0 = chrono::Utc.with_ymd_and_hms(2026, 11, 2, 0, 0, 0).unwrap();
         let mut rows = Vec::new();
         for d in 0..60 {
             for _ in 0..3 {
-                let mut t = day0 + Duration::days(d) + Duration::minutes((rng.next() % 1200) as i64);
+                let mut t =
+                    day0 + Duration::days(d) + Duration::minutes((rng.next() % 1200) as i64);
                 for _ in 0..(2 + rng.next() % 3) {
                     let a = &list[(rng.next() % 8) as usize];
                     rows.push(row(a.app_id, t, 240, 0));
@@ -541,11 +610,19 @@ mod tests {
                 }
             }
         }
-        let r = evaluate(&rows, &apps, &PipelineConfig::default(), &EvalConfig::default());
+        let r = evaluate(
+            &rows,
+            &apps,
+            &PipelineConfig::default(),
+            &EvalConfig::default(),
+        );
         assert_eq!(r.status, "ready", "{}", r.message);
         let full = model(&r, "Rules + time + popularity");
         let pop = model(&r, "Most popular apps");
-        assert!(full.hit_at_k < pop.hit_at_k + 0.2, "noise looked learnable: {full:?} vs {pop:?}");
+        assert!(
+            full.hit_at_k < pop.hit_at_k + 0.2,
+            "noise looked learnable: {full:?} vs {pop:?}"
+        );
         assert!(full.hit_at_k < 0.75, "{full:?}");
     }
 
@@ -553,7 +630,12 @@ mod tests {
     fn grid_covers_the_simplex() {
         let g = weight_grid();
         assert_eq!(g.len(), 15);
-        assert!(g.iter().all(|w| (w.rules + w.time + w.popularity - 1.0).abs() < 1e-12));
-        assert!(g.contains(&Weights::new(0.0, 0.0, 1.0)) && g.contains(&Weights::new(1.0, 0.0, 0.0)));
+        assert!(
+            g.iter()
+                .all(|w| (w.rules + w.time + w.popularity - 1.0).abs() < 1e-12)
+        );
+        assert!(
+            g.contains(&Weights::new(0.0, 0.0, 1.0)) && g.contains(&Weights::new(1.0, 0.0, 0.0))
+        );
     }
 }

@@ -10,8 +10,8 @@
 
 #![allow(dead_code)]
 
+use crate::analytics::transactions::{Transaction, build_transactions};
 use crate::storage::database::{AppInfo, AppRow};
-use crate::analytics::transactions::{build_transactions, Transaction};
 use chrono::Duration;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -182,8 +182,8 @@ mod tests {
     fn drops_flicker_and_idle_only() {
         let code = app("Code.exe");
         let rows = vec![
-            row(code.app_id, t(9, 0), 3, 3, false),     // too short
-            row(code.app_id, t(9, 5), 600, 2, false),   // idle only
+            row(code.app_id, t(9, 0), 3, 3, false),      // too short
+            row(code.app_id, t(9, 5), 600, 2, false),    // idle only
             row(code.app_id, t(9, 20), 600, 300, false), // good
         ];
         let (kept, s) = filter_sessions(&rows, &apps_of(&[&code]), &FilterConfig::default());
@@ -211,8 +211,12 @@ mod tests {
         assert_eq!(s.dropped_noise_app, 1);
         assert_eq!(s.dropped_unknown_app, 1);
         assert_eq!(
-            s.kept + s.dropped_redacted + s.dropped_noise_app + s.dropped_unknown_app
-                + s.dropped_too_short + s.dropped_idle,
+            s.kept
+                + s.dropped_redacted
+                + s.dropped_noise_app
+                + s.dropped_unknown_app
+                + s.dropped_too_short
+                + s.dropped_idle,
             s.total
         );
     }

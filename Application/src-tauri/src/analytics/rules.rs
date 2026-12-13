@@ -205,7 +205,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analytics::mining::{fp_growth, FrequentItemset, MiningConfig};
+    use crate::analytics::mining::{FrequentItemset, MiningConfig, fp_growth};
     use std::collections::BTreeMap;
 
     fn approx(a: f64, b: f64) -> bool {
@@ -245,9 +245,8 @@ mod tests {
             .collect();
         let n = masks.len();
         let count = |m: u32| masks.iter().filter(|&&t| (t & m) == m).count();
-        let items_of = |m: u32| -> Vec<u32> {
-            (0..n_items).filter(|i| (m & (1u32 << *i)) != 0).collect()
-        };
+        let items_of =
+            |m: u32| -> Vec<u32> { (0..n_items).filter(|i| (m & (1u32 << *i)) != 0).collect() };
 
         let mut out = BTreeMap::new();
         for mask in 1u32..(1u32 << n_items) {
@@ -305,17 +304,28 @@ mod tests {
         assert_eq!(rules.len(), 2);
 
         let r = &rules[0];
-        assert_eq!((r.antecedent.clone(), r.consequent.clone()), (vec![4], vec![3]));
+        assert_eq!(
+            (r.antecedent.clone(), r.consequent.clone()),
+            (vec![4], vec![3])
+        );
         assert!(approx(r.support, 0.6));
         assert!(approx(r.confidence, 1.0));
         assert!(approx(r.lift, 1.25));
         assert_eq!(
-            (r.rule_count, r.antecedent_count, r.consequent_count, r.n_transactions),
+            (
+                r.rule_count,
+                r.antecedent_count,
+                r.consequent_count,
+                r.n_transactions
+            ),
             (3, 3, 4, 5)
         );
 
         let r = &rules[1];
-        assert_eq!((r.antecedent.clone(), r.consequent.clone()), (vec![3], vec![4]));
+        assert_eq!(
+            (r.antecedent.clone(), r.consequent.clone()),
+            (vec![3], vec![4])
+        );
         assert!(approx(r.confidence, 0.75));
         assert!(approx(r.lift, 1.25));
 
@@ -348,9 +358,11 @@ mod tests {
         let mined = mine(&txs, 0.25, 5);
         let (rules, _) = generate_rules(&mined, &open_cfg(0.0));
         assert!(rules.iter().all(|r| r.lift > 1.0));
-        assert!(!rules
-            .iter()
-            .any(|r| r.antecedent == vec![1] && r.consequent == vec![2]));
+        assert!(
+            !rules
+                .iter()
+                .any(|r| r.antecedent == vec![1] && r.consequent == vec![2])
+        );
     }
 
     #[test]
@@ -367,9 +379,11 @@ mod tests {
         assert!(approx(found.confidence, 1.0));
         assert_eq!(found.rule_count, 4);
         // consequent with two items also appears: {3} -> {1,2}
-        assert!(rules
-            .iter()
-            .any(|r| r.antecedent == vec![3] && r.consequent == vec![1, 2]));
+        assert!(
+            rules
+                .iter()
+                .any(|r| r.antecedent == vec![3] && r.consequent == vec![1, 2])
+        );
     }
 
     #[test]
@@ -470,7 +484,11 @@ mod tests {
             n_transactions: 3,
             min_count: 1,
         };
-        assert!(generate_rules(&singles, &RuleConfig::default()).0.is_empty());
+        assert!(
+            generate_rules(&singles, &RuleConfig::default())
+                .0
+                .is_empty()
+        );
     }
 
     #[test]
@@ -524,11 +542,14 @@ mod tests {
                             })
                             .collect();
 
-                        let ctx = format!("round {round}, support {support}, max_len {max_len}, conf {conf}");
+                        let ctx = format!(
+                            "round {round}, support {support}, max_len {max_len}, conf {conf}"
+                        );
                         assert_eq!(got.len(), want.len(), "rule count differs ({ctx})");
                         for (key, (c, conf_w, lift_w)) in &want {
-                            let (c_g, conf_g, lift_g) =
-                                got.get(key).unwrap_or_else(|| panic!("missing {key:?} ({ctx})"));
+                            let (c_g, conf_g, lift_g) = got
+                                .get(key)
+                                .unwrap_or_else(|| panic!("missing {key:?} ({ctx})"));
                             assert_eq!(c_g, c, "count for {key:?} ({ctx})");
                             assert!(approx(*conf_g, *conf_w), "confidence for {key:?} ({ctx})");
                             assert!(approx(*lift_g, *lift_w), "lift for {key:?} ({ctx})");

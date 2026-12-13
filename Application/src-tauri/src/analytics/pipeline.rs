@@ -18,9 +18,9 @@
 #![allow(dead_code)]
 
 use crate::analytics::filtering::FilterConfig;
-use crate::analytics::mining::{fp_growth, MiningConfig};
-use crate::analytics::rules::{generate_rules, AssociationRule, RuleConfig, RuleStats};
-use crate::analytics::transactions::{default_gap, Transaction};
+use crate::analytics::mining::{MiningConfig, fp_growth};
+use crate::analytics::rules::{AssociationRule, RuleConfig, RuleStats, generate_rules};
+use crate::analytics::transactions::{Transaction, default_gap};
 use chrono::Duration;
 use uuid::Uuid;
 
@@ -83,7 +83,10 @@ pub fn mine_rules(txs: &[Transaction], cfg: &PipelineConfig) -> MinedRules {
             ..Default::default()
         };
     }
-    let baskets: Vec<Vec<Uuid>> = txs.iter().map(|t| t.items.iter().copied().collect()).collect();
+    let baskets: Vec<Vec<Uuid>> = txs
+        .iter()
+        .map(|t| t.items.iter().copied().collect())
+        .collect();
     let mined = fp_growth(&baskets, &effective_mining(n, cfg));
     let (rules, rule_stats) = generate_rules(&mined, &cfg.rules);
     MinedRules {
@@ -142,7 +145,10 @@ pub(crate) mod testkit {
     pub struct Lcg(pub u64);
     impl Lcg {
         pub fn next(&mut self) -> u64 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             self.0 >> 33
         }
         pub fn unit(&mut self) -> f64 {
@@ -186,7 +192,8 @@ pub(crate) mod testkit {
             let day = day0 + Duration::days(d);
             let weekend = d % 7 >= 5;
             let block = |rng: &mut Lcg, from_h: i64, apps: &[Uuid], rows: &mut Vec<AppRow>| {
-                let mut t = day + Duration::hours(from_h) + Duration::minutes((rng.next() % 10) as i64);
+                let mut t =
+                    day + Duration::hours(from_h) + Duration::minutes((rng.next() % 10) as i64);
                 for a in apps {
                     let secs = 240 + (rng.next() % 300) as i64;
                     rows.push(row(*a, t, secs, 0));
@@ -194,9 +201,19 @@ pub(crate) mod testkit {
                 }
             };
             if !weekend {
-                block(&mut rng, 9, &[code.app_id, term.app_id, chrome.app_id, code.app_id], &mut rows);
+                block(
+                    &mut rng,
+                    9,
+                    &[code.app_id, term.app_id, chrome.app_id, code.app_id],
+                    &mut rows,
+                );
                 if rng.unit() < 0.85 {
-                    block(&mut rng, 14, &[slack.app_id, figma.app_id, slack.app_id], &mut rows);
+                    block(
+                        &mut rng,
+                        14,
+                        &[slack.app_id, figma.app_id, slack.app_id],
+                        &mut rows,
+                    );
                 } else {
                     block(&mut rng, 14, &[slack.app_id], &mut rows);
                 }
@@ -237,7 +254,8 @@ mod tests {
     #[test]
     fn too_little_data_gives_no_rules() {
         let h = habits(3, 1); // about 9 windows
-        let (tx, _) = prepare_transactions(&h.rows, &h.apps, &FilterConfig::default(), default_gap());
+        let (tx, _) =
+            prepare_transactions(&h.rows, &h.apps, &FilterConfig::default(), default_gap());
         assert!(tx.len() < MIN_TRANSACTIONS);
         let m = mine_rules(&tx, &PipelineConfig::default());
         assert!(m.rules.is_empty());
