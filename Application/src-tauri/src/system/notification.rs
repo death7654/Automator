@@ -42,3 +42,18 @@ pub fn create_notification(text: &str, body: &str) -> Option<ToastActivatedArgs>
     // Blocks until the user clicks an action/toast, or times out if dismissed/ignored.
     rx.recv_timeout(Duration::from_secs(60)).ok()
 }
+
+/// A plain notification with no buttons that does not wait for a reply.
+pub fn show_info(text: &str, body: &str) {
+    let Ok(notifier) = ToastsNotifier::new(Some("com.robin.automator")) else {
+        return;
+    };
+    let built = NotificationBuilder::new()
+        .visual(Text::create(0, text).with_style(HintStyle::Title))
+        .visual(Text::create_binded(1, "desc").with_style(HintStyle::Body))
+        .value("desc", body)
+        .build(0, &notifier, "02", "readme");
+    if let Ok(n) = built {
+        let _ = n.show();
+    }
+}

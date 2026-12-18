@@ -7,14 +7,18 @@ import {
   Ranked,
   Tab,
   WorkspaceEngineService,
+  categoryOf,
   fmtClock,
   fmtDuration,
   fmtHour,
   fmtTime,
 } from "./engine.service";
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppView, Recommendations } from "./insights.types";
 import { AppGlyphComponent, AppIconComponent, BlueprintComponent } from "./ui.components";
+import { PrivacyService } from "./privacy.service";
 
 interface PaletteItem {
   id: string;
@@ -32,6 +36,7 @@ interface PaletteItem {
 })
 export class AppComponent implements OnInit, OnDestroy {
   engine = inject(WorkspaceEngineService);
+  privacy = inject(PrivacyService);
 
   readonly fmtDuration = fmtDuration;
   readonly fmtClock = fmtClock;
@@ -59,6 +64,7 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   isMaximized = signal(false);
   private unlistenResize?: () => void;
+  private unlistenPalette?: UnlistenFn;
 
   hoverCell = signal<HeatCell | null>(null);
   uuidInput = signal("");
@@ -76,6 +82,7 @@ export class AppComponent implements OnInit, OnDestroy {
     { tab: "workspaces", label: "Workspaces", icon: "workspaces", badge: this.engine.workspaces().length || null },
     { tab: "rules", label: "Automation rules", icon: "rules", badge: this.engine.activeRules() || null },
     { tab: "activity", label: "Activity", icon: "activity", badge: null },
+    { tab: "forensics", label: "Forensics", icon: "forensics", badge: this.privacy.verify()?.ok === false ? 1 : null },
   ]);
   tabTitle = computed(
     () =>
@@ -85,6 +92,7 @@ export class AppComponent implements OnInit, OnDestroy {
         workspaces: "Workspaces",
         rules: "Automation rules",
         activity: "Activity",
+        forensics: "Forensics",
         settings: "Settings",
       })[this.engine.activeTab()],
   );
@@ -102,6 +110,8 @@ export class AppComponent implements OnInit, OnDestroy {
       { id: "pause", label: e.status().paused ? "Resume tracking" : "Pause tracking", hint: "Action", icon: e.status().paused ? "play" : "pause", run: () => e.togglePause() },
       { id: "reanalyse", label: "Re-analyse my habits", hint: "Action", icon: "patterns", run: () => e.reanalyse() },
       { id: "export", label: "Export data", hint: "Action", icon: "download", run: () => e.exportData() },
+      { id: "verify", label: "Verify record integrity", hint: "Forensics", icon: "shield", run: () => { e.go("forensics"); this.privacy.runVerify(true); } },
+      { id: "report", label: "Export forensic report", hint: "Forensics", icon: "file", run: () => this.privacy.exportReport() },
       { id: "demo", label: e.demo() ? "Switch to my real data" : "Preview with sample data", hint: "Action", icon: "workspaces", run: () => e.toggleDemo() },
       ...e.workspaces().map((w) => ({ id: "ws-" + w.id, label: "Launch " + w.name, hint: "Workspace", icon: "play", run: () => { e.go("predictions"); e.runWorkspace(w); } })),
     ];
@@ -109,13 +119,404 @@ export class AppComponent implements OnInit, OnDestroy {
     return q ? items.filter((i) => i.label.toLowerCase().includes(q)) : items;
   });
 
+  // ---------- privacy, settings and forensics ----------
+  consentStart = signal(true);
+  newExcluded = signal("");
+  newRoot = signal("");
+  deleteOpen = signal(false);
+  deleteText = signal("");
+  timelineDay = signal(AppComponent.startOfDay(Date.now()));
+  readonly tickHours = [0, 3, 6, 9, 12, 15, 18, 21, 24];
+  readonly retentionOptions = [
+    { days: 0, label: "Keep everything" },
+    { days: 30, label: "30 days" },
+    { days: 90, label: "90 days" },
+    { days: 180, label: "180 days" },
+    { days: 365, label: "1 year" },
+  ];
+
+  private static startOfDay(ms: number): number {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+
+  // ---------- idle label for the live panel ----------
+  isIdle = computed(() => !this.engine.status().paused && (this.engine.status().idle_secs ?? 0) >= 60);
+  focusLabel = computed(() => {
+    const s = this.engine.status();
+    if (s.paused) return "Paused";
+    if (this.isIdle()) {
+      const m = Math.floor((s.idle_secs ?? 0) / 60);
+      return m >= 1 ? `Idle for ${m} min` : "Idle";
+    }
+    return s.current_app ?? "None";
+  });
+
+  // ---------- this week (Activity view) ----------
+  private static overlap(s: { start: number; end: number }, from: number, to: number): number {
+    const a = Math.max(s.start, from);
+    const b = Math.min(s.end, to);
+    return b > a ? (b - a) / 1000 : 0;
+  }
+  weekDays = computed(() => {
+    const today = AppComponent.startOfDay(this.engine.minute() * 60000);
+    const sessions = this.engine.sessions();
+    return Array.from({ length: 7 }, (_, i) => {
+      const start = today - (6 - i) * 86400000;
+      let secs = 0;
+      for (const s of sessions) secs += AppComponent.overlap(s, start, start + 86400000);
+      return {
+        start,
+        secs,
+        label: new Date(start).toLocaleDateString([], { weekday: "short" }),
+        today: i === 6,
+      };
+    });
+  });
+  /** The weekly summary the template shows: from the backend, or from sessions in sample mode. */
+  weekView = computed(() => {
+    const w = this.privacy.week();
+    if (!this.engine.demo() && w) {
+      const apps = w.apps.map((a) => {
+        let change = "";
+        if (a.prev_secs === 0 && w.prev_total_secs > 0) change = "new";
+        else if (a.prev_secs >= 600) {
+          const pct = Math.round(((a.secs - a.prev_secs) / a.prev_secs) * 100);
+          change = (pct > 0 ? "+" : "") + pct + "%";
+        }
+        return { name: a.name, secs: a.secs, change };
+      });
+      return {
+        days: w.days.map((d, i) => ({ start: Date.parse(d.start), secs: d.secs, label: d.label, today: i === 6 })),
+        max: Math.max(1, ...w.days.map((d) => d.secs)),
+        total: w.total_secs,
+        change: w.prev_total_secs >= 1800 ? Math.round(((w.total_secs - w.prev_total_secs) / w.prev_total_secs) * 100) : null,
+        apps,
+      };
+    }
+    return { days: this.weekDays(), max: this.weekMax(), total: this.weekTotal(), change: this.weekChange(), apps: this.weekApps() };
+  });
+  weekMax = computed(() => Math.max(1, ...this.weekDays().map((d) => d.secs)));
+  weekTotal = computed(() => this.weekDays().reduce((a, d) => a + d.secs, 0));
+  weekChange = computed(() => {
+    const today = AppComponent.startOfDay(this.engine.minute() * 60000);
+    const weekStart = today - 6 * 86400000;
+    const prevStart = weekStart - 7 * 86400000;
+    let prev = 0;
+    for (const s of this.engine.sessions()) prev += AppComponent.overlap(s, prevStart, weekStart);
+    if (prev < 1800) return null;
+    return Math.round(((this.weekTotal() - prev) / prev) * 100);
+  });
+  weekApps = computed(() => {
+    const today = AppComponent.startOfDay(this.engine.minute() * 60000);
+    const weekStart = today - 6 * 86400000;
+    const prevStart = weekStart - 7 * 86400000;
+    const cur = new Map<string, number>();
+    const prev = new Map<string, number>();
+    for (const s of this.engine.sessions()) {
+      const a = AppComponent.overlap(s, weekStart, today + 86400000);
+      if (a > 0) cur.set(s.name, (cur.get(s.name) ?? 0) + a);
+      const b = AppComponent.overlap(s, prevStart, weekStart);
+      if (b > 0) prev.set(s.name, (prev.get(s.name) ?? 0) + b);
+    }
+    return [...cur.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name, secs]) => {
+        const p = prev.get(name) ?? 0;
+        let change = "";
+        if (p === 0 && prev.size > 0) change = "new";
+        else if (p >= 600) {
+          const pct = Math.round(((secs - p) / p) * 100);
+          change = (pct > 0 ? "+" : "") + pct + "%";
+        }
+        return { name, secs, change };
+      });
+  });
+
+  async saveHeatmapImage(): Promise<void> {
+    const rows = this.engine.heatRows();
+    const cell = 30;
+    const gap = 4;
+    const left = 64;
+    const top = 92;
+    const w = left + 24 * (cell + gap) + 24;
+    const h = top + 7 * (cell + gap) + 70;
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext("2d");
+    if (!g) return;
+    const font = '"Segoe UI Variable Text", "Segoe UI", sans-serif';
+
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = "#1d1d1f";
+    g.font = `600 22px ${font}`;
+    g.fillText("Weekly rhythm", 24, 36);
+    g.fillStyle = "#6e6e73";
+    g.font = `13px ${font}`;
+    g.fillText((this.engine.demo() ? "Sample data. " : "") + "Colour shows the dominant kind of app; brightness shows how much time.", 24, 58);
+
+    for (let hr = 0; hr < 24; hr += 3) g.fillText(String(hr), left + hr * (cell + gap), top - 10);
+    rows.forEach((row, d) => {
+      const y = top + d * (cell + gap);
+      g.fillStyle = "#6e6e73";
+      g.fillText(this.days[d], 24, y + cell * 0.65);
+      row.forEach((c, hr) => {
+        const x = left + hr * (cell + gap);
+        g.globalAlpha = 1;
+        if (c.secs && c.category) {
+          g.fillStyle = CATEGORY_COLORS[c.category];
+          g.globalAlpha = 0.18 + 0.82 * c.intensity;
+        } else {
+          g.fillStyle = "#f0f0f2";
+        }
+        g.beginPath();
+        if (typeof g.roundRect === "function") g.roundRect(x, y, cell, cell, 5);
+        else g.rect(x, y, cell, cell);
+        g.fill();
+        g.globalAlpha = 1;
+      });
+    });
+
+    let lx = 24;
+    const ly = top + 7 * (cell + gap) + 30;
+    g.font = `13px ${font}`;
+    for (const cat of this.categories) {
+      g.fillStyle = CATEGORY_COLORS[cat];
+      g.fillRect(lx, ly - 10, 12, 12);
+      g.fillStyle = "#1d1d1f";
+      g.fillText(cat, lx + 18, ly);
+      lx += 18 + g.measureText(cat).width + 24;
+    }
+
+    await this.savePng(canvas, "weekly-rhythm");
+  }
+
+  private async savePng(canvas: HTMLCanvasElement, name: string): Promise<void> {
+    try {
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
+      if (!blob) throw new Error("could not create the image");
+      const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+      const path = await invoke<string>("save_png", { name, bytes });
+      this.engine.notify("Image saved to " + path);
+    } catch (e) {
+      this.engine.notify("Couldn't save the image: " + e);
+    }
+  }
+
+  async savePersonaImage(): Promise<void> {
+    const p = this.engine.insights()?.persona;
+    if (!p) return;
+    const font = '"Segoe UI Variable Text", "Segoe UI", sans-serif';
+    const W = 900;
+    const pad = 36;
+    const inner = W - pad * 2;
+
+    // Measure first so the image is exactly as tall as its content.
+    const probe = document.createElement("canvas").getContext("2d");
+    if (!probe) return;
+    const wrap = (text: string, px: number, weight: string): string[] => {
+      probe.font = `${weight} ${px}px ${font}`;
+      const lines: string[] = [];
+      let line = "";
+      for (const word of text.split(/\s+/)) {
+        const next = line ? line + " " + word : word;
+        if (probe.measureText(next).width > inner && line) {
+          lines.push(line);
+          line = word;
+        } else line = next;
+      }
+      if (line) lines.push(line);
+      return lines;
+    };
+
+    const summary = wrap(p.summary, 16, "400");
+    const traits = p.traits.map((t) => ({ label: t.label, lines: wrap(t.detail, 15, "400") }));
+    let h = pad + 34 + 26 + 34 + summary.length * 24 + 24 + 14 + 44;
+    for (const t of traits) h += 24 + t.lines.length * 22 + 12;
+    h += 56;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = Math.ceil(h);
+    const g = canvas.getContext("2d");
+    if (!g) return;
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, W, canvas.height);
+
+    let y = pad + 24;
+    g.fillStyle = "#6e6e73";
+    g.font = `600 13px ${font}`;
+    g.fillText("YOUR PERSONA" + (this.engine.demo() ? "  (SAMPLE DATA)" : ""), pad, y);
+    y += 34;
+    g.fillStyle = "#1d1d1f";
+    g.font = `700 28px ${font}`;
+    g.fillText(p.title, pad, y);
+    y += 26;
+    g.fillStyle = "#6e6e73";
+    g.font = `13px ${font}`;
+    g.fillText(`${p.confidence} confidence, ${p.days_observed} ${p.days_observed === 1 ? "day" : "days"} of data`, pad, y);
+    y += 34;
+    g.fillStyle = "#3a3a3c";
+    g.font = `16px ${font}`;
+    for (const line of summary) {
+      g.fillText(line, pad, y);
+      y += 24;
+    }
+    y += 10;
+
+    // share bar and legend
+    let x = pad;
+    for (const c of p.category_shares) {
+      const w = Math.max(2, inner * c.share);
+      g.fillStyle = this.catColor(c.category);
+      g.fillRect(x, y, w, 12);
+      x += w;
+    }
+    y += 34;
+    let lx = pad;
+    g.font = `13px ${font}`;
+    for (const c of p.category_shares) {
+      g.fillStyle = this.catColor(c.category);
+      g.fillRect(lx, y - 10, 12, 12);
+      g.fillStyle = "#1d1d1f";
+      const label = `${c.category} ${this.pct(c.share)}%`;
+      g.fillText(label, lx + 18, y);
+      lx += 18 + g.measureText(label).width + 22;
+    }
+    y += 34;
+
+    for (const t of traits) {
+      g.fillStyle = "#1d1d1f";
+      g.font = `600 15px ${font}`;
+      g.fillText(t.label, pad, y);
+      y += 22;
+      g.fillStyle = "#6e6e73";
+      g.font = `15px ${font}`;
+      for (const line of t.lines) {
+        g.fillText(line, pad, y);
+        y += 22;
+      }
+      y += 12;
+    }
+    g.fillStyle = "#8e8e93";
+    g.font = `12px ${font}`;
+    g.fillText("Built only from your own usage, by time of day and kind of app. Generated by PersonaTrace.", pad, canvas.height - 24);
+
+    await this.savePng(canvas, "persona");
+  }
+
+  anomalyIds = computed(() => new Set((this.privacy.anomalies()?.anomalies ?? []).map((a) => a.id)));
+  isToday = computed(() => this.timelineDay() >= AppComponent.startOfDay(this.engine.now()));
+  timelineLabel = computed(() => {
+    const d = new Date(this.timelineDay());
+    const today = AppComponent.startOfDay(this.engine.now());
+    if (this.timelineDay() === today) return "Today";
+    if (this.timelineDay() === today - 86400000) return "Yesterday";
+    return d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  });
+  timeline = computed(() => {
+    const start = this.timelineDay();
+    const end = start + 86400000;
+    const flagged = this.anomalyIds();
+    return this.engine
+      .sessions()
+      .filter((s) => s.start < end && s.end > start)
+      .sort((a, b) => a.start - b.start)
+      .map((s) => {
+        const from = Math.max(s.start, start);
+        const to = Math.min(s.end, end);
+        return {
+          s,
+          left: ((from - start) / 86400000) * 100,
+          width: Math.max(0.3, ((to - from) / 86400000) * 100),
+          color: CATEGORY_COLORS[categoryOf(s.name)],
+          flagged: flagged.has(s.id),
+        };
+      });
+  });
+  healthWarnings = computed<string[]>(() => {
+    const h = this.privacy.health();
+    if (!h) return [];
+    const out: string[] = [];
+    if (h.errors_total > 0) out.push(`${h.errors_total} problem${h.errors_total === 1 ? "" : "s"} logged in errors.log`);
+    if (h.queued_rows > 0) out.push(`${h.queued_rows} rows are waiting to be saved. Is the data file open in another program?`);
+    if (!h.last_backup) out.push("No backup has been made yet");
+    if (h.last_session_end && !this.engine.status().paused) {
+      const minutes = (this.engine.now() - Date.parse(h.last_session_end)) / 60000;
+      if (minutes > 30) out.push("No session has been recorded for over 30 minutes");
+    }
+    return out;
+  });
+
+  shiftDay(delta: number): void {
+    const next = this.timelineDay() + delta * 86400000;
+    if (next <= AppComponent.startOfDay(this.engine.now())) this.timelineDay.set(next);
+  }
+  fmtBytes(n: number): string {
+    if (n < 1024) return `${n} B`;
+    if (n < 1048576) return `${(n / 1024).toFixed(0)} KB`;
+    return `${(n / 1048576).toFixed(1)} MB`;
+  }
+  fmtDate(iso: string | null): string {
+    if (!iso) return "none yet";
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  }
+  ago(iso: string | null): string {
+    if (!iso) return "none yet";
+    const m = Math.round((this.engine.now() - Date.parse(iso)) / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m} min ago`;
+    if (m < 1440) return `${Math.round(m / 60)} h ago`;
+    return `${Math.round(m / 1440)} days ago`;
+  }
+  onRetention(e: Event): void {
+    const v = +(e.target as HTMLSelectElement).value;
+    void this.privacy.setRetention(v > 0 ? v : null);
+  }
+  addExcluded(): void {
+    const v = this.newExcluded().trim();
+    if (!v) return;
+    void this.privacy.addExcluded(v.toLowerCase().endsWith(".exe") ? v : v + ".exe");
+    this.newExcluded.set("");
+  }
+  addRoot(): void {
+    const v = this.newRoot().trim();
+    if (!v) return;
+    void this.privacy.addRoot(v);
+    this.newRoot.set("");
+  }
+  acceptConsent(): void {
+    void this.privacy.acceptConsent(this.consentStart());
+  }
+  async confirmDelete(): Promise<void> {
+    if (this.deleteText().trim() !== "DELETE") return;
+    if (await this.privacy.deleteAll()) this.cancelDelete();
+  }
+  cancelDelete(): void {
+    this.deleteOpen.set(false);
+    this.deleteText.set("");
+  }
+
   ngOnInit(): void {
+    this.privacy.init();
     this.engine.start();
-    if (this.isTauri) void this.watchMaximized();
+    if (this.isTauri) {
+      void this.watchMaximized();
+      // Ctrl+Alt+P (registered in Rust) asks the window to open the quick actions.
+      listen("open-palette", () => this.openPalette())
+        .then((un) => (this.unlistenPalette = un))
+        .catch(() => {});
+    }
   }
   ngOnDestroy(): void {
     this.engine.stop();
     this.unlistenResize?.();
+    this.unlistenPalette?.();
   }
 
   private async watchMaximized(): Promise<void> {

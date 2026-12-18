@@ -89,11 +89,11 @@
           <p class="tele-title">Live context</p>
           <dl>
             <div><dt>Time</dt><dd class="mono">{{ engine.simHour() === null ? clockLabel() : "Simulating " + fmtHour(engine.simHour()!) }}</dd></div>
-            <div><dt>In focus</dt><dd>{{ engine.status().paused ? "Paused" : (engine.status().current_app ?? "None") }}</dd></div>
+            <div><dt>In focus</dt><dd [class.idle-text]="isIdle()">{{ focusLabel() }}</dd></div>
             <div><dt>Tracked today</dt><dd class="mono">{{ fmtDuration(engine.totalToday()) }}</dd></div>
             <div><dt>Apps today</dt><dd class="mono">{{ engine.today().length }}</dd></div>
           </dl>
-          <div class="eq" [class.still]="engine.status().paused" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="eq" [class.still]="engine.status().paused || isIdle()" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
         </div>
       </div>
     </aside>
@@ -287,6 +287,7 @@
                 <section class="panel persona">
                   <div class="panel-head">
                     <h2>Your persona</h2>
+                    <button type="button" class="ghost sm" (click)="savePersonaImage()"><app-icon name="download" [size]="13" />Save as image</button>
                     <span class="chip">{{ p.confidence }} confidence · {{ p.days_observed }} {{ p.days_observed === 1 ? "day" : "days" }} of data</span>
                   </div>
                   <p class="persona-title">{{ p.title }}</p>
@@ -313,6 +314,7 @@
             <section class="panel">
               <div class="panel-head">
                 <h2>Weekly rhythm</h2>
+                <button type="button" class="ghost sm" (click)="saveHeatmapImage()"><app-icon name="download" [size]="13" />Save as image</button>
                 <div class="legend">
                   @for (c of categories; track c) {
                     <span><i [style.background]="catColors[c]"></i>{{ c }}</span>
@@ -480,7 +482,129 @@
                     }
                   </p>
                   @if (engine.demo()) {
-                    <p class="note">These scores come from generated sample history, which is very regular. They say nothing about how it will do for you.</p>
+                    <h2 class="section">Privacy and data</h2>
+
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Data health</p>
+                <p class="dim small">Whether collection is working. Everything is stored in C:\Automater_Database.</p>
+              </div>
+              @if (privacy.health(); as h) {
+                <dl class="health">
+                  <div><dt>Collecting since</dt><dd>{{ fmtDate(h.collecting_since) }}</dd></div>
+                  <div><dt>Last session</dt><dd>{{ ago(h.last_session_end) }}</dd></div>
+                  <div><dt>Sessions</dt><dd class="mono">{{ h.sessions }}</dd></div>
+                  <div><dt>Titles logged</dt><dd class="mono">{{ h.titles }}</dd></div>
+                  <div><dt>Data size</dt><dd class="mono">{{ fmtBytes(h.data_bytes) }}</dd></div>
+                  <div><dt>Last backup</dt><dd>{{ ago(h.last_backup) }}</dd></div>
+                </dl>
+                <p class="dim small">Backups go to {{ h.backup_folder }}. To use another drive, put its path in backup_dir.txt in the data folder.</p>
+                @if (healthWarnings().length) {
+                  <ul class="warnings">
+                    @for (w of healthWarnings(); track w) {
+                      <li><app-icon name="alert" [size]="14" />{{ w }}</li>
+                    }
+                  </ul>
+                }
+                @if (h.errors_recent.length) {
+                  <details class="errors">
+                    <summary>Recent problems</summary>
+                    <pre>{{ h.errors_recent.join("\n") }}</pre>
+                  </details>
+                }
+              } @else {
+                <p class="dim small">Loading…</p>
+              }
+            </div>
+
+            <div class="setting">
+              <div>
+                <p class="setting-name">Keep records for</p>
+                <p class="dim small">Older sessions and titles are deleted automatically. The integrity chain restarts over what is kept.</p>
+              </div>
+              <select class="input" aria-label="Retention" (change)="onRetention($event)">
+                @for (o of retentionOptions; track o.days) {
+                  <option [value]="o.days" [selected]="(privacy.settings()?.retention_days ?? 0) === o.days">{{ o.label }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="setting">
+              <div>
+                <p class="setting-name">Suggest apps to open</p>
+                <p class="dim small">At most three quiet notifications an hour, after start-up or when you come back. Nothing opens unless you click Yes.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Suggest apps to open" [attr.aria-checked]="privacy.settings()?.suggestions_enabled ?? true" (click)="privacy.setSuggestions(!(privacy.settings()?.suggestions_enabled ?? true))">
+                <span class="track"><span class="thumb"></span></span>
+              </button>
+            </div>
+
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Apps whose window titles are never recorded</p>
+                <p class="dim small">Terminals, password managers, messaging and email apps are always excluded. Add more here, for example notepad.exe. Time in the app is still counted.</p>
+              </div>
+              <div class="tags">
+                @for (x of privacy.settings()?.excluded_exes ?? []; track x) {
+                  <span class="tag">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeExcluded(x)">×</button></span>
+                }
+                @if ((privacy.settings()?.excluded_exes ?? []).length === 0) {
+                  <span class="dim small">None added.</span>
+                }
+              </div>
+              <div class="inline">
+                <input class="input mono" type="text" spellcheck="false" placeholder="app name, for example notepad.exe" aria-label="App to exclude" [value]="newExcluded()" (input)="newExcluded.set(val($event))" (keydown.enter)="addExcluded()" />
+                <button type="button" class="ghost sm" [disabled]="!newExcluded().trim()" (click)="addExcluded()">Add</button>
+              </div>
+            </div>
+
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Extra folders apps may be opened from</p>
+                <p class="dim small">PersonaTrace only opens programs from Program Files, Windows and your AppData folder, never from temp or downloads. Add a folder such as D:\Games to allow more.</p>
+              </div>
+              <div class="tags">
+                @for (x of privacy.settings()?.extra_launch_roots ?? []; track x) {
+                  <span class="tag mono">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeRoot(x)">×</button></span>
+                }
+                @if ((privacy.settings()?.extra_launch_roots ?? []).length === 0) {
+                  <span class="dim small">None added.</span>
+                }
+              </div>
+              <div class="inline">
+                <input class="input mono" type="text" spellcheck="false" placeholder="D:\Games" aria-label="Folder to allow" [value]="newRoot()" (input)="newRoot.set(val($event))" (keydown.enter)="addRoot()" />
+                <button type="button" class="ghost sm" [disabled]="!newRoot().trim()" (click)="addRoot()">Add</button>
+              </div>
+            </div>
+
+            <div class="setting stack-col danger-zone">
+              <div>
+                <p class="setting-name">Delete my data</p>
+                <p class="dim small">Removes every recorded session and title, the integrity records, and all exports and backups. Your list of apps and your settings stay. This can't be undone.</p>
+              </div>
+              @if (!deleteOpen()) {
+                <div><button type="button" class="ghost sm danger" (click)="deleteOpen.set(true)"><app-icon name="trash" [size]="14" />Delete all recorded activity…</button></div>
+              } @else {
+                <div class="inline">
+                  <input class="input mono" type="text" spellcheck="false" placeholder="Type DELETE to confirm" aria-label="Type DELETE to confirm" [value]="deleteText()" (input)="deleteText.set(val($event))" (keydown.enter)="confirmDelete()" />
+                  <button type="button" class="ghost sm danger" [disabled]="deleteText().trim() !== 'DELETE' || privacy.busy() === 'delete'" (click)="confirmDelete()">{{ privacy.busy() === "delete" ? "Deleting…" : "Delete" }}</button>
+                  <button type="button" class="ghost sm" (click)="cancelDelete()">Cancel</button>
+                </div>
+              }
+            </div>
+
+            @if (!privacy.settings()?.consent_at && privacy.settings() !== null) {
+              <div class="setting">
+                <div>
+                  <p class="setting-name">Tracking is off</p>
+                  <p class="dim small">You haven't accepted the consent screen yet, so nothing is being recorded.</p>
+                </div>
+                <button type="button" class="cta sm" (click)="privacy.reopenConsent()">Review and start</button>
+              </div>
+            }
+
+            <p class="dim small shortcut-hint">Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>P</kbd> anywhere to open the quick actions.</p>
+            <p class="note">These scores come from generated sample history, which is very regular. They say nothing about how it will do for you.</p>
                   }
                 </section>
               } @else {
@@ -672,7 +796,198 @@
               }
             </section>
           </div>
+
+          <h2 class="section">This week</h2>
+          @if (engine.sessions().length === 0) {
+            <p class="dim">The weekly summary appears once some activity has been recorded.</p>
+          } @else {
+            <div class="week">
+              <div>
+                <p class="summary">
+                  <span class="mono strong">{{ fmtDuration(weekView().total) }}</span> in the last 7 days
+                  @if (weekView().change !== null) {
+                    <span class="delta" [class.up]="weekView().change! > 0" [class.down]="weekView().change! < 0">{{ weekView().change! > 0 ? "+" : "" }}{{ weekView().change }}% on the week before</span>
+                  }
+                </p>
+                <div class="wk-bars" role="img" aria-label="Time in focus for each of the last seven days">
+                  @for (d of weekView().days; track d.start) {
+                    <div class="wk-col" [class.today]="d.today">
+                      <span class="wk-val mono">{{ d.secs ? fmtDuration(d.secs) : "" }}</span>
+                      <div class="wk-track"><div class="wk-fill" [style.height.%]="d.secs ? (d.secs / weekView().max) * 100 : 0" [title]="d.label + ': ' + fmtDuration(d.secs)"></div></div>
+                      <span class="wk-day">{{ d.label }}</span>
+                    </div>
+                  }
+                </div>
+              </div>
+              <div>
+                <p class="summary">Most used this week</p>
+                <ul class="wk-apps">
+                  @for (a of weekView().apps; track a.name) {
+                    <li>
+                      <app-glyph [name]="a.name" [size]="20" />
+                      <span class="app-name">{{ a.name }}</span>
+                      <span class="mono dim">{{ fmtDuration(a.secs) }}</span>
+                      <span class="delta small" [class.up]="a.change.startsWith('+')" [class.down]="a.change.startsWith('-')">{{ a.change }}</span>
+                    </li>
+                  }
+                </ul>
+              </div>
+            </div>
+          }
         }
+        @case ("forensics") {
+          <div class="page-head">
+            <h1 class="page-title">Forensics</h1>
+            <button type="button" class="cta sm" [disabled]="privacy.busy() === 'report' || engine.demo()" (click)="privacy.exportReport()">
+              <app-icon name="file" [size]="14" />{{ privacy.busy() === "report" ? "Creating…" : "Export report" }}
+            </button>
+          </div>
+          <p class="dim lead">Check that your records are intact, see what stands out, and review what the app has done.</p>
+
+          @if (engine.demo()) {
+            <p class="notice">Forensics reads your real files. Turn off sample data in Settings to use it.</p>
+          } @else {
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Record integrity</h2>
+                <button type="button" class="ghost sm" [disabled]="privacy.busy() === 'verify'" (click)="privacy.runVerify(true)">
+                  <app-icon name="refresh" [size]="13" />Verify now
+                </button>
+              </div>
+              @if (privacy.verify(); as v) {
+                <p class="verdict" [class.ok]="v.ok" [class.bad]="!v.ok">
+                  <app-icon [name]="v.ok ? 'shield' : 'alert'" [size]="16" />{{ v.ok ? "Intact" : "Problem found" }}
+                </p>
+                <p class="small">{{ v.message }}</p>
+                <p class="dim small mono">{{ v.usage_rows }} rows, {{ v.chain_rows }} chain entries</p>
+                @if (privacy.auditCheck(); as ac) {
+                  <p class="small audit-line" [class.bad-text]="!ac.ok">
+                    <app-icon [name]="ac.ok ? 'shield' : 'alert'" [size]="14" />Audit log: {{ ac.ok ? "intact" : "problem found" }}. {{ ac.message }}
+                  </p>
+                }
+                @if (!v.ok) {
+                  <div class="row-actions">
+                    <button type="button" class="ghost sm" (click)="privacy.rebaseline()">Accept the file as it is now</button>
+                  </div>
+                  <p class="dim small">Only do this once you know why it changed. The action is written to the audit log.</p>
+                }
+              } @else {
+                <p class="dim">Checking…</p>
+              }
+              <p class="dim small hint-text">
+                Every row is chained to the one before it with a hash, so editing or removing an earlier row is detectable. Rows recorded before the chain existed can't be proven genuine, and someone who could rewrite both files could rebuild the chain.
+              </p>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Unusual sessions</h2>
+                <button type="button" class="ghost sm" [disabled]="privacy.busy() === 'selftest'" (click)="privacy.runSelftest()">
+                  {{ privacy.busy() === "selftest" ? "Testing…" : "Run self-test" }}
+                </button>
+              </div>
+              @if (privacy.anomalies(); as a) {
+                <p class="small">{{ a.message }}</p>
+                @if (a.anomalies.length) {
+                  <ul class="anomalies">
+                    @for (x of a.anomalies; track x.id) {
+                      <li>
+                        <div class="an-head">
+                          <app-glyph [name]="x.app_name" [size]="20" />
+                          <span class="an-app">{{ x.app_name }}</span>
+                          <span class="dim small">{{ fmtDate(x.started_at) }}</span>
+                          <span class="dim small mono">{{ fmtDuration(x.duration_secs) }}</span>
+                          <span class="score mono" title="Anomaly score. About 0.5 is ordinary, closer to 1 is more unusual.">{{ x.score }}</span>
+                        </div>
+                        <p class="dim small">{{ x.reasons.join("; ") }}</p>
+                      </li>
+                    }
+                  </ul>
+                }
+              } @else {
+                <p class="dim">Analysing…</p>
+              }
+              @if (privacy.selftest(); as t) {
+                <div class="selftest" [class.bad]="t.ready && t.recall_at_k < 0.6">
+                  <p class="small">{{ t.message }}</p>
+                  @if (t.ready) {
+                    <p class="dim small mono">recall at {{ t.injected }}: {{ (t.recall_at_k * 100).toFixed(0) }}% (random picking would give about {{ (t.random_expectation * 100).toFixed(1) }}%)</p>
+                  }
+                </div>
+              }
+              <p class="dim small hint-text">
+                Found with an Isolation Forest over time of day, weekday, length and how rare the app is at that hour. A flag means unusual, not wrong. The self-test plants obvious outliers (the most-used app at about 03:00) to check the detector can find them, and says nothing about subtle ones.
+              </p>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <h2>Timeline</h2>
+                <div class="day-nav">
+                  <button type="button" class="icon-btn" aria-label="Previous day" (click)="shiftDay(-1)"><span aria-hidden="true">‹</span></button>
+                  <span class="day-label">{{ timelineLabel() }}</span>
+                  <button type="button" class="icon-btn" aria-label="Next day" [disabled]="isToday()" (click)="shiftDay(1)"><span aria-hidden="true">›</span></button>
+                </div>
+              </div>
+              <div class="tl" role="img" aria-label="Sessions on this day, by time">
+                @for (t of timeline(); track t.s.id) {
+                  <span class="tl-seg" [class.flag]="t.flagged" [style.left.%]="t.left" [style.width.%]="t.width" [style.background]="t.color" [title]="t.s.name + ' ' + fmtTime(t.s.start) + ', ' + fmtDuration(t.s.dur)"></span>
+                }
+              </div>
+              <div class="tl-ticks" aria-hidden="true">
+                @for (h of tickHours; track h) {
+                  <span [style.left.%]="(h / 24) * 100">{{ h }}</span>
+                }
+              </div>
+              <div class="legend">
+                @for (c of categories; track c) {
+                  <span><i [style.background]="catColors[c]"></i>{{ c }}</span>
+                }
+                <span><i class="flag-dot"></i>Flagged</span>
+              </div>
+              @if (timeline().length === 0) {
+                <p class="dim small">Nothing recorded on this day.</p>
+              } @else {
+                <ul class="tl-list">
+                  @for (t of timeline().slice(-60).reverse(); track t.s.id) {
+                    <li [class.flag]="t.flagged">
+                      <span class="mono dim">{{ fmtTime(t.s.start) }}</span>
+                      <span class="s-main">
+                        <span>{{ t.s.name }}</span>
+                        @if (t.s.title) {
+                          <span class="s-title">{{ t.s.title }}</span>
+                        }
+                      </span>
+                      <span class="mono dim">{{ fmtDuration(t.s.dur) }}</span>
+                    </li>
+                  }
+                </ul>
+              }
+            </section>
+
+            <section class="panel">
+              <div class="panel-head"><h2>What the app itself did</h2></div>
+              @if (privacy.audit().length === 0) {
+                <p class="dim small">No actions recorded yet.</p>
+              } @else {
+                <table class="audit">
+                  <thead><tr><th>When</th><th>Action</th><th>Detail</th><th>Outcome</th></tr></thead>
+                  <tbody>
+                    @for (e of privacy.audit().slice(0, 40); track $index) {
+                      <tr>
+                        <td class="mono dim">{{ fmtDate(e.at) }}</td>
+                        <td>{{ e.action }}</td>
+                        <td class="detail">{{ e.detail }}</td>
+                        <td [class.bad-text]="e.outcome.toLowerCase().includes('denied') || e.outcome.toLowerCase().includes('alert') || e.outcome.toLowerCase().includes('blocked')">{{ e.outcome }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              }
+            </section>
+          }
+        }
+
         @case ("settings") {
           <h1 class="page-title">Settings</h1>
           <div class="settings">
@@ -749,6 +1064,45 @@
           <li class="dim palette-empty">Nothing matches.</li>
         }
       </ul>
+    </div>
+  }
+
+  @if (privacy.needsConsent()) {
+    <div class="scrim consent-scrim"></div>
+    <div class="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title">
+      <h2 id="consent-title">Before PersonaTrace starts recording</h2>
+      <p class="dim">PersonaTrace learns your routines from how you use this computer, so it can suggest what to open next. Nothing is recorded until you agree.</p>
+      <div class="consent-cols">
+        <div>
+          <h3>What it records</h3>
+          <ul>
+            <li>Which app is in focus, and when</li>
+            <li>The window title, such as a page or document name</li>
+            <li>How long you were actually active</li>
+          </ul>
+        </div>
+        <div>
+          <h3>What it never records</h3>
+          <ul>
+            <li>Keystrokes or anything you type</li>
+            <li>Screen contents or screenshots</li>
+            <li>Titles from terminals, password managers, messaging and email apps</li>
+          </ul>
+        </div>
+      </div>
+      <ul class="consent-facts">
+        <li>Everything stays on this computer.</li>
+        <li>You can pause, export, set a retention limit or delete everything from Settings at any time.</li>
+        <li>Opening an app always needs your approval.</li>
+      </ul>
+      <label class="check">
+        <input type="checkbox" [checked]="consentStart()" (change)="consentStart.set(!consentStart())" />
+        Start PersonaTrace when I sign in
+      </label>
+      <div class="row-actions">
+        <button type="button" class="cta" (click)="acceptConsent()">I understand, start tracking</button>
+        <button type="button" class="ghost" (click)="privacy.dismissConsent()">Not now</button>
+      </div>
     </div>
   }
 

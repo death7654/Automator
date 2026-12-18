@@ -4,11 +4,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEMO_INSIGHTS } from "./demo-insights";
 import type { GroupView, Insights, Recommendations, RecommendationView, RuleView } from "./insights.types";
 
-export type Tab = "predictions" | "patterns" | "workspaces" | "rules" | "activity" | "settings";
+export type Tab = "predictions" | "patterns" | "workspaces" | "rules" | "activity" | "forensics" | "settings";
 export type Layout = "main-side" | "split" | "tri" | "full";
 export type Category = "Engineering" | "Design" | "Comms" | "Personal" | "Web" | "Other";
 
 export interface Status {
+  /** Seconds since the last keyboard or mouse input (absent in sample mode). */
+  idle_secs?: number;
   paused: boolean;
   current_app: string | null;
   current_started_at: string | null;

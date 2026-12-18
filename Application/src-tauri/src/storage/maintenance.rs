@@ -1,4 +1,5 @@
 use crate::storage::database::{AppDatabase, PATH, log_error};
+use crate::storage::settings;
 use chrono::{DateTime, Local, Utc};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -18,8 +19,24 @@ const LAST_BACKUP_FILE: &str = "last_backup.txt";
 // Optional: put a folder path in this file (another drive, or your OneDrive folder)
 const BACKUP_DIR_FILE: &str = "backup_dir.txt";
 
-const BACKUP_FILES: &[&str] = &["app_usage.csv", "apps.csv", "device_id.txt", "meta.txt"];
-const EXPORT_FILES: &[&str] = &["app_usage.csv", "apps.csv", "meta.txt"];
+const BACKUP_FILES: &[&str] = &[
+    "app_usage.csv",
+    "apps.csv",
+    "titles.csv",
+    "integrity.csv",
+    "audit.csv",
+    "settings.json",
+    "device_id.txt",
+    "meta.txt",
+];
+const EXPORT_FILES: &[&str] = &[
+    "app_usage.csv",
+    "apps.csv",
+    "titles.csv",
+    "integrity.csv",
+    "audit.csv",
+    "meta.txt",
+];
 
 // ---------- agent version ----------
 
@@ -65,7 +82,7 @@ fn copy_files(dest: &Path, files: &[&str]) -> Result<(), String> {
 
 // ---------- weekly backup ----------
 
-fn backup_root() -> PathBuf {
+pub fn backup_root() -> PathBuf {
     if let Ok(s) = fs::read_to_string(Path::new(PATH).join(BACKUP_DIR_FILE)) {
         let p = s.trim();
         if !p.is_empty() {
@@ -135,6 +152,14 @@ fn run_backup_if_due(db: &Db) {
 pub fn start_backup_thread(db: Db) {
     std::thread::spawn(move || {
         loop {
+            // retention: drop anything older than the limit the user chose
+            if let Some(days) = settings::get().retention_days {
+                if let Ok(mut d) = db.lock() {
+                    if let Err(e) = d.prune_older_than(days) {
+                        log_error(&format!("retention failed: {e}"));
+                    }
+                }
+            }
             run_backup_if_due(&db);
             std::thread::sleep(Duration::from_secs(3600));
         }
@@ -152,4 +177,31 @@ pub fn export_for_analysis(db: &Db) -> Result<PathBuf, String> {
         copy_files(&dest, EXPORT_FILES)?;
     }
     Ok(dest)
+}
+
+// ---------- delete my data ----------
+
+/// Removes every export and every backup folder this app made. Returns how many were removed.
+pub fn delete_exports_and_backups() -> usize {
+    let mut removed = 0;
+
+    let exports = Path::new(PATH).join("exports");
+    if exports.exists() && fs::remove_dir_all(&exports).is_ok() {
+        removed += 1;
+    }
+
+    if let Ok(entries) = fs::read_dir(backup_root()) {
+        for e in entries.flatten() {
+            let p = e.path();
+            let is_backup = p.is_dir()
+                && p.file_name()
+                    .map(|n| n.to_string_lossy().starts_with("backup_"))
+                    .unwrap_or(false);
+            if is_backup && fs::remove_dir_all(&p).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    let _ = fs::remove_file(Path::new(PATH).join(LAST_BACKUP_FILE));
+    removed
 }

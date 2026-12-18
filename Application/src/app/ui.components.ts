@@ -21,6 +21,11 @@ const ICONS: Record<string, string> = {
   app: "M3 5h18v14H3zM3 9h18",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
   bolt: "M13 2 4 14h7l-1 8 9-12h-7z",
+  forensics: "M12 3 4 6v6c0 4.5 3.2 7.6 8 9 4.8-1.4 8-4.5 8-9V6zM9 12l2.2 2.2L15.5 10",
+  shield: "M12 3 4 6v6c0 4.5 3.2 7.6 8 9 4.8-1.4 8-4.5 8-9V6zM9 12l2.2 2.2L15.5 10",
+  alert: "M12 4 3 20h18zM12 10v4M12 17v.5",
+  file: "M7 3h7l5 5v13H7zM14 3v5h5",
+  refresh: "M4 12a8 8 0 0 1 14-5.3M20 4v5h-5M20 12a8 8 0 0 1-14 5.3M4 20v-5h5",
 };
 
 @Component({

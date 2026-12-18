@@ -1,3 +1,5 @@
+use crate::storage::settings;
+
 // policy.rs
 
 // ---------------------------------------------------------------
@@ -162,6 +164,51 @@ pub const REDACTED_TITLE_EXECUTABLES: &[&str] = &[
 pub fn is_title_redacted(exe_name: &str) -> bool {
     let name = exe_name.to_ascii_lowercase();
     REDACTED_TITLE_EXECUTABLES.contains(&name.as_str())
+        || settings::get().excluded_exes.iter().any(|e| *e == name)
+}
+
+// ---------------------------------------------------------------
+// LAUNCH LOCATION CHECK
+// A program is only started from a normal install location. This stops a renamed copy of a
+// blocked tool in a temp or downloads folder from slipping past the name lists.
+// ---------------------------------------------------------------
+
+fn normalise(p: &str) -> String {
+    p.replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn launch_roots() -> Vec<String> {
+    let mut roots: Vec<String> = Vec::new();
+    for var in [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "SystemRoot",
+        "LOCALAPPDATA",
+        "APPDATA",
+    ] {
+        if let Ok(v) = std::env::var(var) {
+            roots.push(normalise(&v));
+        }
+    }
+    roots.extend(settings::get().extra_launch_roots.iter().map(|r| normalise(r)));
+    roots.retain(|r| !r.is_empty());
+    roots
+}
+
+pub fn path_is_allowed(path: &str) -> bool {
+    let p = normalise(path);
+    if p.contains("..") {
+        return false;
+    }
+    if p.contains("\\temp\\") || p.contains("\\downloads\\") || p.contains("\\$recycle.bin\\") {
+        return false;
+    }
+    launch_roots()
+        .iter()
+        .any(|root| p.starts_with(&format!("{}\\", root)))
 }
 
 pub fn is_execution_enabled(exe_path: &str) -> Tier {
@@ -169,11 +216,14 @@ pub fn is_execution_enabled(exe_path: &str) -> Tier {
         .file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
+
     if BLOCKED_EXECUTABLES.contains(&name.as_str()) {
-        return Tier::Never;
+        Tier::Never
+    } else if !path_is_allowed(exe_path) {
+        Tier::Never
     } else if CONFIRM_EXECUTABLES.contains(&name.as_str()) {
-        return Tier::ConfirmEachTime;
+        Tier::ConfirmEachTime
     } else {
-        return Tier::Allowed;
+        Tier::Allowed
     }
 }
