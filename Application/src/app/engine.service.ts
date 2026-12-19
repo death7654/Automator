@@ -88,6 +88,8 @@ export interface Ranked {
   apps: AppRef[];
 }
 export interface LaunchStep {
+  /** Name of the app this step opens, so the interface can show its icon. */
+  app?: string;
   label: string;
   status: "pending" | "running" | "done" | "error";
 }
@@ -273,6 +275,28 @@ const DEMO_WORKSPACES: Workspace[] = [
 
 @Injectable({ providedIn: "root" })
 export class WorkspaceEngineService {
+  /** Real application icons (data URLs) from the backend, by app id. Empty in sample mode. */
+  appIcons = signal<Record<string, string>>({});
+  /** The same icons looked up by app name, which is what the glyph component has. */
+  iconByName = computed(() => {
+    const icons = this.appIcons();
+    const map = new Map<string, string>();
+    if (this.demo()) return map;
+    for (const a of this.apps()) {
+      const url = icons[a.app_id];
+      if (url) map.set(a.name, url);
+    }
+    return map;
+  });
+  async loadIcons(): Promise<void> {
+    if (this.demo()) return;
+    try {
+      this.appIcons.set(await invoke<Record<string, string>>("get_app_icons"));
+    } catch {
+      /* not running inside the app: letter icons are used */
+    }
+  }
+
   activeTab = signal<Tab>("predictions");
   commandPaletteOpen = signal(false);
   simHour = signal<number | null>(null);
@@ -611,6 +635,7 @@ export class WorkspaceEngineService {
   }
 
   private refreshAll(): void {
+    void this.loadIcons();
     this.refreshLight();
     this.refreshSessions();
     this.refreshInsights();
@@ -623,6 +648,7 @@ export class WorkspaceEngineService {
     this.timers.push(setInterval(() => this.refreshSessions(), 30000));
     this.timers.push(setInterval(() => this.refreshInsights(), 30000));
     this.timers.push(setInterval(() => this.refreshRecs(), 4000));
+    this.timers.push(setInterval(() => this.loadIcons(), 60000));
   }
   private stopTimers(): void {
     this.timers.forEach(clearInterval);
@@ -813,7 +839,7 @@ export class WorkspaceEngineService {
   async runWorkspace(ws: Workspace): Promise<void> {
     if (this.launch().state === "running" || !ws.appIds.length) return;
     const names = this.nameById();
-    const steps: LaunchStep[] = ws.appIds.map((id) => ({ label: `Opening ${names.get(id) ?? "app"}`, status: "pending" }));
+    const steps: LaunchStep[] = ws.appIds.map((id) => ({ app: names.get(id), label: `Opening ${names.get(id) ?? "app"}`, status: "pending" }));
     const set = (progress: number) => this.launch.set({ state: "running", wsName: ws.name, steps: steps.map((s) => ({ ...s })), progress });
     set(0);
     for (let i = 0; i < ws.appIds.length; i++) {

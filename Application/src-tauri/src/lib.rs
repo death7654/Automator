@@ -7,7 +7,7 @@ mod system;
 use intelligence::insights;
 use forensics::{anomaly, health, report};
 use storage::{audit, database, integrity, maintenance, settings};
-use system::{execution, idle, monitor, notification, suggestions};
+use system::{execution, icons, idle, monitor, notification, suggestions};
 
 use chrono::{DateTime, Local, Timelike, Utc};
 use serde::Serialize;
@@ -450,6 +450,14 @@ fn week_summary(db: State<'_, Db>) -> WeekSummary {
     }
 }
 
+/// Cached application icons as data URLs, keyed by app id.
+#[tauri::command]
+async fn get_app_icons() -> Result<HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(icons::all_data_urls)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn verify_audit() -> audit::AuditVerify {
     audit::verify()
@@ -718,6 +726,7 @@ pub fn run() {
             audit::log("app", &format!("started, version {}", maintenance::AGENT_VERSION), "ok");
             maintenance::write_meta(device_id);
             suggestions::start(app.handle().clone());
+            icons::start(app.handle().clone());
             maintenance::start_backup_thread(backup_db);
             monitor::start(monitor_db, device_id, monitor_paused, last_rewrite);
             Ok(())
@@ -749,6 +758,7 @@ pub fn run() {
             anomaly_selftest,
             get_audit,
             verify_audit,
+            get_app_icons,
             week_summary,
             save_png,
             data_health,

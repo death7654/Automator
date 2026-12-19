@@ -89,7 +89,12 @@
           <p class="tele-title">Live context</p>
           <dl>
             <div><dt>Time</dt><dd class="mono">{{ engine.simHour() === null ? clockLabel() : "Simulating " + fmtHour(engine.simHour()!) }}</dd></div>
-            <div><dt>In focus</dt><dd [class.idle-text]="isIdle()">{{ focusLabel() }}</dd></div>
+            <div><dt>In focus</dt><dd class="focus-dd" [class.idle-text]="isIdle()">
+                @if (engine.status().current_app && !engine.status().paused && !isIdle()) {
+                  <app-glyph [name]="engine.status().current_app!" [size]="18" />
+                }
+                <span>{{ focusLabel() }}</span>
+              </dd></div>
             <div><dt>Tracked today</dt><dd class="mono">{{ fmtDuration(engine.totalToday()) }}</dd></div>
             <div><dt>Apps today</dt><dd class="mono">{{ engine.today().length }}</dd></div>
           </dl>
@@ -128,6 +133,11 @@
                     {{ engine.eligible() ? "Above your " + h.ws.threshold + "% suggestion threshold" : "Below your " + h.ws.threshold + "% suggestion threshold" }}
                   </span>
                 </div>
+                <div class="icon-stack" aria-hidden="true">
+                  @for (a of h.apps; track a.app_id) {
+                    <app-glyph [name]="a.name" [size]="48" />
+                  }
+                </div>
                 <div class="hero-title">
                   <div class="ring">
                     <svg viewBox="0 0 80 80" width="96" height="96" aria-hidden="true">
@@ -154,7 +164,7 @@
                 </div>
                 <div class="stack">
                   @for (a of h.apps; track a.app_id) {
-                    <span class="app-chip"><app-glyph [name]="a.name" [size]="20" />{{ a.name }}</span>
+                    <span class="app-chip"><app-glyph [name]="a.name" [size]="22" />{{ a.name }}</span>
                   }
                 </div>
               </div>
@@ -188,7 +198,10 @@
                           <span class="spin"></span>
                         }
                       </span>
-                      {{ s.label }}
+                      @if (s.app) {
+                        <app-glyph [name]="s.app" [size]="22" />
+                      }
+                      <span class="step-label">{{ s.label }}</span>
                     </li>
                   }
                 </ol>
@@ -636,7 +649,7 @@
                     <span class="ws-name">{{ r.name }}</span>
                     <span class="glyphs">
                       @for (id of r.appIds; track id) {
-                        <app-glyph [name]="engine.nameById().get(id) ?? '?'" [size]="18" />
+                        <app-glyph [name]="engine.nameById().get(id) ?? '?'" [size]="26" />
                       }
                     </span>
                   </button>
@@ -761,7 +774,7 @@
                   @for (a of engine.today(); track a.app_id) {
                     <li>
                       <div class="app-row">
-                        <app-glyph [name]="a.application_name" [size]="22" />
+                        <app-glyph [name]="a.application_name" [size]="30" />
                         <span class="app-name">{{ a.application_name }}</span>
                         <span class="mono dim">{{ fmtDuration(a.total_secs) }}</span>
                         <button type="button" class="icon-btn reveal" [attr.aria-label]="'Open ' + a.application_name" (click)="engine.launchApp(a.app_id, a.application_name)"><app-icon name="open" [size]="14" /></button>
@@ -783,6 +796,7 @@
                   @for (s of g.items; track s.id) {
                     <li>
                       <span class="mono dim">{{ fmtTime(s.start) }}</span>
+                      <app-glyph [name]="s.name" [size]="26" />
                       <span class="s-main">
                         <span>{{ s.name }}</span>
                         @if (s.title) {
@@ -952,6 +966,7 @@
                   @for (t of timeline().slice(-60).reverse(); track t.s.id) {
                     <li [class.flag]="t.flagged">
                       <span class="mono dim">{{ fmtTime(t.s.start) }}</span>
+                      <app-glyph [name]="t.s.name" [size]="26" />
                       <span class="s-main">
                         <span>{{ t.s.name }}</span>
                         @if (t.s.title) {

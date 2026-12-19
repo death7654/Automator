@@ -1,4 +1,5 @@
 pub mod execution;
+pub mod icons;
 pub mod idle;
 pub mod monitor;
 pub mod notification;

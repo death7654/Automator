@@ -1707,3 +1707,187 @@ kbd { font-family: var(--sans); border: 0; background: rgba(var(--fg-rgb), 0.06)
 .delta.up { color: var(--emerald); }
 .delta.down { color: var(--red); }
 @media (max-width: 900px) { .week { grid-template-columns: 1fr; } }
+
+
+/* =====================================================================
+   Polish layer: page container, overflow safety, real app icons, motion
+   ===================================================================== */
+
+/* ---------- 1. one centred page container; nothing may push the window wider ---------- */
+.shell, .body { min-width: 0; }
+.stage {
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  min-width: 0;
+  background:
+    radial-gradient(900px 340px at 50% -120px, rgba(var(--accent-rgb), 0.09), transparent 70%),
+    var(--canvas);
+}
+.stage > * {
+  width: 100%;
+  max-width: 1120px;
+  margin-left: auto;
+  margin-right: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* every grid or flex child may shrink below its content instead of overflowing */
+.hero > *, .hero-main, .hero-title > div, .two-col > *, .split-pane > *, .week > *,
+.habits > *, .grid > *, .recs > *, .health > *, .consent-cols > *, .persona > *,
+.panel > *, .setting > *, .rule > *, .rec > *, .ws-item > *, .card > * { min-width: 0; }
+
+.hero { grid-template-columns: minmax(0, 1fr) 300px; }
+.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.split-pane { grid-template-columns: 250px minmax(0, 1fr); }
+.week { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+.grid, .habits { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+
+/* single-line text truncates with an ellipsis; paragraphs wrap */
+.app-name, .ws-name, .an-app, .s-title, .crumb-here, .rule-name, .nav-label,
+.step-label, .wordmark, .focus-dd span, .conf + span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hero-title h1 { overflow-wrap: anywhere; hyphens: auto; }
+
+/* tables and long strips scroll inside their own box */
+.audit { table-layout: fixed; }
+.audit th:nth-child(1) { width: 150px; }
+.audit th:nth-child(2) { width: 96px; }
+.audit th:nth-child(4) { width: 130px; }
+.audit td { overflow-wrap: anywhere; }
+.rules-scroll, .heat { overflow-x: auto; max-width: 100%; }
+.ctxbar { max-width: 100%; }
+.tl-list, .steps, .wk-apps, .sessions { min-width: 0; }
+
+/* narrow windows: icon-only sidebar instead of cramped labels */
+@media (max-width: 880px) {
+  .side { width: 68px; padding: 16px 8px; align-items: center; }
+  .brand { padding: 0; }
+  .brand-text, .nav-label, .count, .telemetry, .shortcut-hint { display: none; }
+  .nav-item { justify-content: center; padding: 10px; }
+  .stage { padding: 28px 20px 64px; }
+  .two-col, .split-pane, .week { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .hero { padding: 22px; }
+  .hero-title { flex-direction: column; align-items: flex-start; }
+  .titlebar .kbd-btn span { display: none; }
+}
+
+/* ---------- 2. app icons: tiles, stacks, and their places ---------- */
+.icon-stack { display: flex; align-items: center; margin-bottom: 26px; }
+.icon-stack app-glyph { margin-left: -12px; border-radius: 26%; box-shadow: 0 0 0 3px var(--panel); transition: transform 0.25s var(--ease); }
+.icon-stack app-glyph:first-child { margin-left: 0; }
+.icon-stack app-glyph:hover { transform: translateY(-4px); }
+
+.glyphs { display: inline-flex; align-items: center; }
+.glyphs app-glyph { border-radius: 28%; box-shadow: 0 0 0 2px var(--panel); }
+.glyphs app-glyph + app-glyph { margin-left: -8px; }
+
+.app-chip { gap: 8px; padding: 4px 12px 4px 5px; font-weight: 500; }
+.chip-btn { padding: 5px 12px 5px 6px; gap: 8px; }
+.app-row { gap: 12px; }
+.focus-dd { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+
+.sessions li, .tl-list li { grid-template-columns: 56px 26px minmax(0, 1fr) auto; align-items: center; }
+.wk-apps li { gap: 12px; padding: 10px 0; }
+.habit-icons { gap: 10px; }
+.habit-icons app-glyph { box-shadow: 0 0 0 3px var(--panel); }
+.rec { align-items: center; gap: 14px; }
+
+/* ---------- 3. surfaces ---------- */
+.panel {
+  border-radius: 20px;
+  padding: 28px 30px;
+  background: linear-gradient(180deg, rgba(var(--fg-rgb), 0.018), transparent 120px), var(--panel);
+}
+.card, .habit, .rec, .rule, .ws-item {
+  border-radius: 16px;
+  transition: box-shadow 0.25s var(--ease), transform 0.25s var(--ease), background-color 0.2s var(--ease);
+}
+.card:hover, .ws-item:hover, .rec:hover, .habit:hover {
+  box-shadow: var(--hi), 0 12px 28px -14px rgba(0, 0, 0, 0.22);
+  transform: translateY(-1px);
+}
+.ws-item { padding: 14px 16px; }
+.nav-item { position: relative; transition: background-color 0.15s var(--ease); }
+.nav-item.on::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.telemetry { border-radius: 14px; background: linear-gradient(180deg, rgba(var(--fg-rgb), 0.045), rgba(var(--fg-rgb), 0.025)); }
+.cta { transition: opacity 0.2s var(--ease), transform 0.12s var(--ease); }
+.cta:active:not(:disabled) { transform: scale(0.98); }
+.ghost { transition: background-color 0.15s var(--ease), transform 0.12s var(--ease); }
+.ghost:active:not(:disabled) { transform: scale(0.98); }
+
+/* ---------- 4. the hero: the live, working part ---------- */
+.hero { position: relative; overflow: hidden; }
+.hero::before {
+  content: "";
+  position: absolute;
+  top: -35%;
+  right: -12%;
+  width: 62%;
+  height: 120%;
+  background: radial-gradient(closest-side, rgba(var(--accent-rgb), 0.17), transparent);
+  pointer-events: none;
+}
+.hero > * { position: relative; }
+.ring-fg { stroke-width: 4; stroke-linecap: round; filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.4)); }
+.ring-bg { stroke-width: 4; }
+.hero-side { align-self: center; }
+
+/* launch drawer: a contained, scrollable list with an icon per step */
+.drawer { padding: 22px 26px; animation: rise 0.35s var(--ease) both; }
+.progress { height: 4px; border-radius: 4px; overflow: hidden; }
+.progress-fill { border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--emerald)); transition: width 0.45s var(--ease); }
+.steps { max-height: 280px; overflow-y: auto; gap: 6px; margin: 16px 0; padding-right: 2px; }
+.steps li { gap: 12px; padding: 8px 12px; border-radius: 12px; background: rgba(var(--fg-rgb), 0.03); transition: background-color 0.2s var(--ease), color 0.2s var(--ease); }
+.steps li.running { background: rgba(var(--accent-rgb), 0.1); }
+.steps li.done { background: rgba(var(--green-rgb), 0.07); }
+.steps li.error { background: rgba(var(--red-rgb), 0.08); }
+.step-label { flex: 1; }
+.step-ic { flex: none; width: 20px; height: 20px; }
+
+/* ---------- 5. controls and small things ---------- */
+.seg { transition: background-color 0.15s var(--ease), color 0.15s var(--ease); }
+.cell { border-radius: 4px; transition: transform 0.12s var(--ease); }
+.cell:hover, .cell:focus-visible { transform: scale(1.18); z-index: 1; }
+.meter-fill, .wk-fill { transition: width 0.6s var(--ease), height 0.6s var(--ease); }
+.toast { padding: 10px 18px; border-radius: 12px; max-width: min(92vw, 560px); overflow-wrap: anywhere; }
+.empty-state { padding: 56px 0; }
+.eq { margin-top: 12px; }
+
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 8px; background: rgba(var(--fg-rgb), 0.2); background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(var(--fg-rgb), 0.34); background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- 6. motion: each view settles in, gently ---------- */
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.stage > * { animation: rise 0.45s var(--ease) both; }
+.stage > *:nth-child(2) { animation-delay: 0.04s; }
+.stage > *:nth-child(3) { animation-delay: 0.08s; }
+.stage > *:nth-child(4) { animation-delay: 0.12s; }
+.stage > *:nth-child(n + 5) { animation-delay: 0.16s; }
+
+/* narrow-by-design blocks keep the container's left edge instead of centring themselves */
+.stage > .ctxbar, .stage > .settings, .stage > .empty-state {
+  margin-left: max(0px, calc((100% - 1120px) / 2));
+  margin-right: auto;
+}
+.stage > .ctxbar { width: fit-content; }
+.stage > .settings { max-width: 720px; }
+.stage > .empty-state { max-width: 540px; }

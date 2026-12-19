@@ -1,4 +1,5 @@
-import { Component, computed, input } from "@angular/core";
+import { Component, computed, inject, input } from "@angular/core";
+import { WorkspaceEngineService } from "./engine.service";
 
 const ICONS: Record<string, string> = {
   predictions: "M13 2 4 14h7l-1 8 9-12h-7z",
@@ -61,15 +62,27 @@ const BRANDS: [string, string, string][] = [
 
 @Component({
   selector: "app-glyph",
-  template: `<span class="g" [style.width.px]="size()" [style.height.px]="size()" [style.background]="bg()" [style.border-radius.px]="size() * 0.24" [style.font-size.px]="size() * 0.5">{{ initial() }}</span>`,
+  template: `@if (icon(); as src) {
+      <span class="t" [style.width.px]="size()" [style.height.px]="size()" [style.border-radius.px]="size() * 0.24">
+        <img [src]="src" alt="" draggable="false" [style.width.%]="inset()" [style.height.%]="inset()" />
+      </span>
+    } @else {
+      <span class="g" [style.width.px]="size()" [style.height.px]="size()" [style.background]="bg()" [style.border-radius.px]="size() * 0.24" [style.font-size.px]="size() * 0.5">{{ initial() }}</span>
+    }`,
   styles: [
-    ".g{display:inline-grid;place-items:center;flex:none;color:#fff;font-weight:600;letter-spacing:0;box-shadow:inset 0 0.5px 0 rgba(255,255,255,.35),0 0.5px 1.5px rgba(0,0,0,.25)}",
-    ":host{display:inline-flex;line-height:0}",
+    ":host{display:inline-flex;line-height:0;flex:none}",
+    ".g{display:inline-grid;place-items:center;flex:none;color:#fff;font-weight:600;letter-spacing:0;text-shadow:0 1px 1px rgba(0,0,0,.18);box-shadow:inset 0 0.5px 0 rgba(255,255,255,.4),inset 0 -8px 12px -8px rgba(0,0,0,.25),0 0.5px 1.5px rgba(0,0,0,.28)}",
+    ".t{display:inline-grid;place-items:center;flex:none;overflow:hidden;background:var(--raised,#fff);box-shadow:0 0 0 0.5px rgba(0,0,0,.16),0 1px 2px rgba(0,0,0,.14),inset 0 0.5px 0 rgba(255,255,255,.6)}",
+    ".t img{object-fit:contain;pointer-events:none;user-select:none}",
   ],
 })
 export class AppGlyphComponent {
+  private engine = inject(WorkspaceEngineService);
   name = input.required<string>();
   size = input(24);
+  icon = computed(() => this.engine.iconByName().get(this.name()));
+  /** Real icons sit inside the tile with a little breathing room; tiny ones get less. */
+  inset = computed(() => (this.size() < 22 ? 90 : 78));
   initial = computed(() => (this.name().trim()[0] ?? "?").toUpperCase());
   bg = computed(() => {
     const n = this.name().toLowerCase();
