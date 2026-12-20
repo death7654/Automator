@@ -48,7 +48,7 @@
   <div class="body">
     <aside class="side">
       <div class="brand">
-        <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
           <defs>
             <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0" stop-color="#3a3a3c" />
@@ -70,7 +70,7 @@
       <nav class="nav" aria-label="Views">
         @for (n of nav(); track n.tab) {
           <button type="button" class="nav-item" [class.on]="engine.activeTab() === n.tab" [attr.aria-current]="engine.activeTab() === n.tab ? 'page' : null" (click)="engine.go(n.tab)">
-            <app-icon [name]="n.icon" [size]="16" />
+            <app-icon [name]="n.icon" [size]="19" />
             <span class="nav-label">{{ n.label }}</span>
             @if (n.badge) {
               <span class="count">{{ n.badge }}</span>
@@ -112,6 +112,8 @@
 
       @switch (engine.activeTab()) {
         @case ("predictions") {
+          <h1 class="page-title">Live predictions</h1>
+          <p class="lead">Preview how predictions shift through the day using your own history.</p>
           <div class="ctxbar" role="group" aria-label="Time of day">
             <button type="button" class="seg" [class.on]="engine.simHour() === null" (click)="engine.simHour.set(null)">
               <span class="live-dot"></span>Now <span class="mono dim">{{ clockLabel() }}</span>
@@ -122,29 +124,37 @@
               </button>
             }
           </div>
-          <p class="hint">Preview how predictions shift through the day using your own history.</p>
 
           @if (engine.hero(); as h) {
             <section class="hero">
               <div class="hero-main">
                 <div class="hero-top">
-                  <span class="badge">Top prediction</span>
-                  <span class="thresh" [class.ok]="engine.eligible()">
-                    {{ engine.eligible() ? "Above your " + h.ws.threshold + "% suggestion threshold" : "Below your " + h.ws.threshold + "% suggestion threshold" }}
-                  </span>
+                  <span class="badge"><span class="live-dot"></span>Top prediction</span>
                 </div>
-                <div class="icon-stack" aria-hidden="true">
-                  @for (a of h.apps; track a.app_id) {
-                    <app-glyph [name]="a.name" [size]="48" />
+                <h2 class="hero-name">{{ h.ws.name }}</h2>
+                <p class="explain">{{ explain(h) }}</p>
+                <div class="pills">
+                  @for (r of h.reasons; track $index) {
+                    <span class="pill"><app-icon [name]="r.icon" [size]="12" />{{ r.text }}</span>
                   }
                 </div>
-                <div class="hero-title">
+                <div class="lineup">
+                  <p class="eyebrow">Opens {{ h.apps.length }} {{ h.apps.length === 1 ? "app" : "apps" }}</p>
+                  <div class="stack">
+                    @for (a of h.apps; track a.app_id) {
+                      <span class="app-chip"><app-glyph [name]="a.name" [size]="26" />{{ a.name }}</span>
+                    }
+                  </div>
+                </div>
+              </div>
+              <aside class="hero-side">
+                <div class="conf-card">
                   <div class="ring">
                     <svg viewBox="0 0 80 80" width="96" height="96" aria-hidden="true">
                       <defs>
                         <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0" stop-color="currentColor" />
-                          <stop offset="1" stop-color="currentColor" />
+                          <stop offset="0" class="rg-a" />
+                          <stop offset="1" class="rg-b" />
                         </linearGradient>
                       </defs>
                       <circle cx="40" cy="40" r="34" class="ring-bg" />
@@ -152,31 +162,21 @@
                     </svg>
                     <span class="ring-num mono">{{ h.confidence }}<small>%</small></span>
                   </div>
-                  <div>
-                    <h1>{{ h.ws.name }}</h1>
-                    <p class="explain">{{ explain(h) }}</p>
+                  <div class="conf-text">
+                    <p class="eyebrow">Confidence</p>
+                    <p class="thresh" [class.ok]="engine.eligible()">
+                      {{ engine.eligible() ? "Above your " + h.ws.threshold + "% threshold" : "Below your " + h.ws.threshold + "% threshold" }}
+                    </p>
                   </div>
                 </div>
-                <div class="pills">
-                  @for (r of h.reasons; track r.text) {
-                    <span class="pill"><app-icon [name]="r.icon" [size]="12" />{{ r.text }}</span>
-                  }
-                </div>
-                <div class="stack">
-                  @for (a of h.apps; track a.app_id) {
-                    <span class="app-chip"><app-glyph [name]="a.name" [size]="22" />{{ a.name }}</span>
-                  }
-                </div>
-              </div>
-              <div class="hero-side">
-                <app-blueprint [layout]="h.ws.layout" [names]="names(h)" />
+                <div class="bp-frame"><app-blueprint [layout]="h.ws.layout" [names]="names(h)" /></div>
                 <button type="button" class="cta" [disabled]="isLaunching()" (click)="engine.runWorkspace(h.ws)">
                   <app-icon name="play" [size]="14" />
                   Launch workspace
                   <kbd>Ctrl ⏎</kbd>
                 </button>
                 <button type="button" class="ghost" (click)="engine.snooze(h.ws.id)"><app-icon name="moon" [size]="14" />Snooze 1h</button>
-              </div>
+              </aside>
             </section>
 
             @if (engine.launch().state !== "idle") {
@@ -218,7 +218,9 @@
                   <article class="card">
                     <div class="card-top">
                       <span class="mono conf">{{ r.confidence }}%</span>
-                      <span class="dim small">{{ r.reasons[0].text }}</span>
+                      @if (r.reasons.length) {
+                        <span class="card-reason">{{ r.reasons[0].text }}</span>
+                      }
                     </div>
                     <div class="meter"><div class="meter-fill" [style.width.%]="r.confidence"></div></div>
                     <h3>{{ r.ws.name }}</h3>
@@ -248,7 +250,7 @@
               <div class="row-actions">
                 <button type="button" class="cta" (click)="engine.go('workspaces')">Create a workspace</button>
                 <button type="button" class="ghost" (click)="engine.go('patterns')">See detected habits</button>
-                @if (!engine.demo()) {
+                @if (!engine.demo() && sampleDataOffered()) {
                   <button type="button" class="ghost" (click)="engine.toggleDemo()">Preview with sample data</button>
                 }
               </div>
@@ -265,14 +267,16 @@
                 <div class="recs">
                   @for (r of rc.items; track r.app.app_id) {
                     <article class="rec">
-                      <app-glyph [name]="r.app.name" [size]="32" />
+                      <app-glyph [name]="r.app.name" [size]="40" />
                       <div class="rec-body">
                         <div class="rec-top">
                           <strong>{{ r.app.name }}</strong>
                           <span class="mono dim small">{{ pct(r.score) }}% match</span>
                         </div>
                         <div class="meter"><div class="meter-fill" [style.width.%]="pct(r.score)"></div></div>
-                        <p class="dim small">{{ r.reasons[0] }}</p>
+                        @if (r.reasons.length) {
+                          <p class="dim small">{{ r.reasons[0] }}</p>
+                        }
                       </div>
                       <button type="button" class="ghost sm" (click)="engine.launchApp(r.app.app_id, r.app.name)">Open</button>
                     </article>
@@ -290,7 +294,7 @@
             <section class="empty-state">
               <h1>Not enough history yet</h1>
               <p>Patterns appear after a few days of tracking. Until then you can preview this view with sample data.</p>
-              @if (!engine.demo()) {
+              @if (!engine.demo() && sampleDataOffered()) {
                 <div class="row-actions"><button type="button" class="ghost" (click)="engine.toggleDemo()">Preview with sample data</button></div>
               }
             </section>
@@ -462,7 +466,41 @@
               </div>
             }
 
-            <h2 class="section">How well does it predict?</h2>
+            <h2 class="section">Topics you spend time on</h2>
+          @if (topicsView(); as tv) {
+            @if (tv.topics.length === 0) {
+              <p class="dim">{{ tv.message }}</p>
+            } @else {
+              <p class="dim small">{{ tv.message }} Time counts while a title is on screen, and recent weeks count more.</p>
+              <ul class="topics">
+                @for (t of tv.topics; track t.term) {
+                  <li>
+                    <div class="topic-head">
+                      @if (t.app) {
+                        <app-glyph [name]="t.app" [size]="22" />
+                      }
+                      <span class="topic-term">{{ t.term }}</span>
+                      <span class="mono dim small">{{ fmtMinutes(t.minutes) }}</span>
+                    </div>
+                    <div class="meter"><div class="meter-fill" [style.width.%]="topicWidth(t.minutes, tv.topics)"></div></div>
+                    <div class="topic-links">
+                      <button type="button" class="link-btn" (click)="privacy.openResource(t.term, 'tutorials')">Tutorials</button>
+                      <button type="button" class="link-btn" (click)="privacy.openResource(t.term, 'papers')">Papers</button>
+                      <button type="button" class="link-btn" (click)="privacy.openResource(t.term, 'videos')">Videos</button>
+                      @if (t.recent_minutes > 0) {
+                        <span class="dim small">{{ fmtMinutes(t.recent_minutes) }} in the last two weeks</span>
+                      }
+                    </div>
+                  </li>
+                }
+              </ul>
+              <p class="dim small">The links open a web search in your browser, and only when you click one.</p>
+            }
+          } @else {
+            <p class="dim">Reading your titles…</p>
+          }
+
+          <h2 class="section">How well does it predict?</h2>
             @if (engine.insights(); as ins) {
               @if (ins.evaluation.status === "ready") {
                 <section class="panel">
@@ -495,129 +533,7 @@
                     }
                   </p>
                   @if (engine.demo()) {
-                    <h2 class="section">Privacy and data</h2>
-
-            <div class="setting stack-col">
-              <div>
-                <p class="setting-name">Data health</p>
-                <p class="dim small">Whether collection is working. Everything is stored in C:\Automater_Database.</p>
-              </div>
-              @if (privacy.health(); as h) {
-                <dl class="health">
-                  <div><dt>Collecting since</dt><dd>{{ fmtDate(h.collecting_since) }}</dd></div>
-                  <div><dt>Last session</dt><dd>{{ ago(h.last_session_end) }}</dd></div>
-                  <div><dt>Sessions</dt><dd class="mono">{{ h.sessions }}</dd></div>
-                  <div><dt>Titles logged</dt><dd class="mono">{{ h.titles }}</dd></div>
-                  <div><dt>Data size</dt><dd class="mono">{{ fmtBytes(h.data_bytes) }}</dd></div>
-                  <div><dt>Last backup</dt><dd>{{ ago(h.last_backup) }}</dd></div>
-                </dl>
-                <p class="dim small">Backups go to {{ h.backup_folder }}. To use another drive, put its path in backup_dir.txt in the data folder.</p>
-                @if (healthWarnings().length) {
-                  <ul class="warnings">
-                    @for (w of healthWarnings(); track w) {
-                      <li><app-icon name="alert" [size]="14" />{{ w }}</li>
-                    }
-                  </ul>
-                }
-                @if (h.errors_recent.length) {
-                  <details class="errors">
-                    <summary>Recent problems</summary>
-                    <pre>{{ h.errors_recent.join("\n") }}</pre>
-                  </details>
-                }
-              } @else {
-                <p class="dim small">Loading…</p>
-              }
-            </div>
-
-            <div class="setting">
-              <div>
-                <p class="setting-name">Keep records for</p>
-                <p class="dim small">Older sessions and titles are deleted automatically. The integrity chain restarts over what is kept.</p>
-              </div>
-              <select class="input" aria-label="Retention" (change)="onRetention($event)">
-                @for (o of retentionOptions; track o.days) {
-                  <option [value]="o.days" [selected]="(privacy.settings()?.retention_days ?? 0) === o.days">{{ o.label }}</option>
-                }
-              </select>
-            </div>
-
-            <div class="setting">
-              <div>
-                <p class="setting-name">Suggest apps to open</p>
-                <p class="dim small">At most three quiet notifications an hour, after start-up or when you come back. Nothing opens unless you click Yes.</p>
-              </div>
-              <button type="button" class="switch" role="switch" aria-label="Suggest apps to open" [attr.aria-checked]="privacy.settings()?.suggestions_enabled ?? true" (click)="privacy.setSuggestions(!(privacy.settings()?.suggestions_enabled ?? true))">
-                <span class="track"><span class="thumb"></span></span>
-              </button>
-            </div>
-
-            <div class="setting stack-col">
-              <div>
-                <p class="setting-name">Apps whose window titles are never recorded</p>
-                <p class="dim small">Terminals, password managers, messaging and email apps are always excluded. Add more here, for example notepad.exe. Time in the app is still counted.</p>
-              </div>
-              <div class="tags">
-                @for (x of privacy.settings()?.excluded_exes ?? []; track x) {
-                  <span class="tag">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeExcluded(x)">×</button></span>
-                }
-                @if ((privacy.settings()?.excluded_exes ?? []).length === 0) {
-                  <span class="dim small">None added.</span>
-                }
-              </div>
-              <div class="inline">
-                <input class="input mono" type="text" spellcheck="false" placeholder="app name, for example notepad.exe" aria-label="App to exclude" [value]="newExcluded()" (input)="newExcluded.set(val($event))" (keydown.enter)="addExcluded()" />
-                <button type="button" class="ghost sm" [disabled]="!newExcluded().trim()" (click)="addExcluded()">Add</button>
-              </div>
-            </div>
-
-            <div class="setting stack-col">
-              <div>
-                <p class="setting-name">Extra folders apps may be opened from</p>
-                <p class="dim small">PersonaTrace only opens programs from Program Files, Windows and your AppData folder, never from temp or downloads. Add a folder such as D:\Games to allow more.</p>
-              </div>
-              <div class="tags">
-                @for (x of privacy.settings()?.extra_launch_roots ?? []; track x) {
-                  <span class="tag mono">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeRoot(x)">×</button></span>
-                }
-                @if ((privacy.settings()?.extra_launch_roots ?? []).length === 0) {
-                  <span class="dim small">None added.</span>
-                }
-              </div>
-              <div class="inline">
-                <input class="input mono" type="text" spellcheck="false" placeholder="D:\Games" aria-label="Folder to allow" [value]="newRoot()" (input)="newRoot.set(val($event))" (keydown.enter)="addRoot()" />
-                <button type="button" class="ghost sm" [disabled]="!newRoot().trim()" (click)="addRoot()">Add</button>
-              </div>
-            </div>
-
-            <div class="setting stack-col danger-zone">
-              <div>
-                <p class="setting-name">Delete my data</p>
-                <p class="dim small">Removes every recorded session and title, the integrity records, and all exports and backups. Your list of apps and your settings stay. This can't be undone.</p>
-              </div>
-              @if (!deleteOpen()) {
-                <div><button type="button" class="ghost sm danger" (click)="deleteOpen.set(true)"><app-icon name="trash" [size]="14" />Delete all recorded activity…</button></div>
-              } @else {
-                <div class="inline">
-                  <input class="input mono" type="text" spellcheck="false" placeholder="Type DELETE to confirm" aria-label="Type DELETE to confirm" [value]="deleteText()" (input)="deleteText.set(val($event))" (keydown.enter)="confirmDelete()" />
-                  <button type="button" class="ghost sm danger" [disabled]="deleteText().trim() !== 'DELETE' || privacy.busy() === 'delete'" (click)="confirmDelete()">{{ privacy.busy() === "delete" ? "Deleting…" : "Delete" }}</button>
-                  <button type="button" class="ghost sm" (click)="cancelDelete()">Cancel</button>
-                </div>
-              }
-            </div>
-
-            @if (!privacy.settings()?.consent_at && privacy.settings() !== null) {
-              <div class="setting">
-                <div>
-                  <p class="setting-name">Tracking is off</p>
-                  <p class="dim small">You haven't accepted the consent screen yet, so nothing is being recorded.</p>
-                </div>
-                <button type="button" class="cta sm" (click)="privacy.reopenConsent()">Review and start</button>
-              </div>
-            }
-
-            <p class="dim small shortcut-hint">Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>P</kbd> anywhere to open the quick actions.</p>
-            <p class="note">These scores come from generated sample history, which is very regular. They say nothing about how it will do for you.</p>
+                    <p class="note">These scores come from generated sample history, which is very regular. They say nothing about how it will do for you.</p>
                   }
                 </section>
               } @else {
@@ -763,91 +679,119 @@
         }
         @case ("activity") {
           <h1 class="page-title">Activity</h1>
+          <p class="lead">Where your focus went today, and how the week is shaping up.</p>
+
           <div class="two-col">
-            <section>
-              <h2 class="section first">Today</h2>
-              @if (engine.today().length === 0) {
-                <p class="dim">Nothing recorded yet today.</p>
-              } @else {
-                <p class="summary"><span class="mono strong">{{ fmtDuration(engine.totalToday()) }}</span> across {{ engine.today().length }} apps</p>
-                <ul class="apps">
-                  @for (a of engine.today(); track a.app_id) {
-                    <li>
-                      <div class="app-row">
-                        <app-glyph [name]="a.application_name" [size]="30" />
-                        <span class="app-name">{{ a.application_name }}</span>
-                        <span class="mono dim">{{ fmtDuration(a.total_secs) }}</span>
-                        <button type="button" class="icon-btn reveal" [attr.aria-label]="'Open ' + a.application_name" (click)="engine.launchApp(a.app_id, a.application_name)"><app-icon name="open" [size]="14" /></button>
-                      </div>
-                      <div class="meter"><div class="meter-fill" [style.width.%]="barWidth(a.total_secs)"></div></div>
-                    </li>
-                  }
-                </ul>
-              }
+            <section class="panel" aria-labelledby="act-today">
+              <header class="stat-head">
+                <h2 class="eyebrow" id="act-today">Today</h2>
+                @if (engine.today().length > 0) {
+                  <p class="stat">
+                    <span class="stat-num">{{ fmtDuration(engine.totalToday()) }}</span>
+                    <span class="stat-cap">across {{ engine.today().length }} {{ engine.today().length === 1 ? "app" : "apps" }}</span>
+                  </p>
+                }
+              </header>
+              <div class="panel-scroll">
+                @if (engine.today().length === 0) {
+                  <p class="empty-note">Nothing recorded yet today.</p>
+                } @else {
+                  <ul class="apps">
+                    @for (a of engine.today(); track a.app_id) {
+                      <li>
+                        <app-glyph [name]="a.application_name" [size]="34" />
+                        <span class="app-name" [title]="a.application_name">{{ a.application_name }}</span>
+                        <span class="app-end">
+                          <span class="app-dur">{{ fmtDuration(a.total_secs) }}</span>
+                          <button type="button" class="icon-btn reveal" [attr.aria-label]="'Open ' + a.application_name" (click)="engine.launchApp(a.app_id, a.application_name)">
+                            <app-icon name="open" [size]="14" />
+                          </button>
+                        </span>
+                        <div class="meter"><div class="meter-fill" [style.width.%]="barWidth(a.total_secs)"></div></div>
+                      </li>
+                    }
+                  </ul>
+                }
+              </div>
             </section>
-            <section>
-              <h2 class="section first">Sessions</h2>
-              @if (engine.sessionGroups().length === 0) {
-                <p class="dim">Sessions appear after you switch away from an app.</p>
-              }
-              @for (g of engine.sessionGroups(); track g.label) {
-                <h3 class="group">{{ g.label }}</h3>
-                <ul class="sessions">
-                  @for (s of g.items; track s.id) {
-                    <li>
-                      <span class="mono dim">{{ fmtTime(s.start) }}</span>
-                      <app-glyph [name]="s.name" [size]="26" />
-                      <span class="s-main">
-                        <span>{{ s.name }}</span>
-                        @if (s.title) {
-                          <span class="s-title">{{ s.title }}</span>
-                        }
-                      </span>
-                      <span class="mono dim">{{ fmtDuration(s.dur) }}</span>
-                    </li>
-                  }
-                </ul>
-              }
+
+            <section class="panel" aria-labelledby="act-sessions">
+              <header class="stat-head">
+                <h2 class="eyebrow" id="act-sessions">Sessions</h2>
+                <p class="stat"><span class="stat-cap">Most recent first, grouped by day</span></p>
+              </header>
+              <div class="panel-scroll">
+                @if (engine.sessionGroups().length === 0) {
+                  <p class="empty-note">Sessions appear after you switch away from an app.</p>
+                }
+                @for (g of engine.sessionGroups(); track g.label) {
+                  <h3 class="group">{{ g.label }}</h3>
+                  <ul class="sessions">
+                    @for (s of g.items; track s.id) {
+                      <li>
+                        <span class="s-time">{{ fmtTime(s.start) }}</span>
+                        <app-glyph [name]="s.name" [size]="30" />
+                        <span class="s-main">
+                          <span class="s-name" [title]="s.name">{{ s.name }}</span>
+                          @if (s.title) {
+                            <span class="s-title" [title]="s.title">{{ s.title }}</span>
+                          }
+                        </span>
+                        <span class="s-dur">{{ fmtDuration(s.dur) }}</span>
+                      </li>
+                    }
+                  </ul>
+                }
+              </div>
             </section>
           </div>
 
-          <h2 class="section">This week</h2>
-          @if (engine.sessions().length === 0) {
-            <p class="dim">The weekly summary appears once some activity has been recorded.</p>
-          } @else {
-            <div class="week">
-              <div>
-                <p class="summary">
-                  <span class="mono strong">{{ fmtDuration(weekView().total) }}</span> in the last 7 days
-                  @if (weekView().change !== null) {
-                    <span class="delta" [class.up]="weekView().change! > 0" [class.down]="weekView().change! < 0">{{ weekView().change! > 0 ? "+" : "" }}{{ weekView().change }}% on the week before</span>
-                  }
-                </p>
-                <div class="wk-bars" role="img" aria-label="Time in focus for each of the last seven days">
-                  @for (d of weekView().days; track d.start) {
-                    <div class="wk-col" [class.today]="d.today">
-                      <span class="wk-val mono">{{ d.secs ? fmtDuration(d.secs) : "" }}</span>
-                      <div class="wk-track"><div class="wk-fill" [style.height.%]="d.secs ? (d.secs / weekView().max) * 100 : 0" [title]="d.label + ': ' + fmtDuration(d.secs)"></div></div>
-                      <span class="wk-day">{{ d.label }}</span>
-                    </div>
-                  }
+          <section class="panel week-panel" aria-label="This week">
+            @if (engine.sessions().length === 0) {
+              <h2 class="eyebrow">This week</h2>
+              <p class="empty-note flush">The weekly summary appears once some activity has been recorded.</p>
+            } @else {
+              <div class="week">
+                <div>
+                  <h2 class="eyebrow">This week</h2>
+                  <p class="stat">
+                    <span class="stat-num">{{ fmtDuration(weekView().total) }}</span>
+                    <span class="stat-cap">in the last 7 days</span>
+                    @if (weekView().change !== null) {
+                      <span class="delta" [class.up]="weekView().change! > 0" [class.down]="weekView().change! < 0">
+                        {{ weekView().change! > 0 ? "+" : "" }}{{ weekView().change }}% on the week before
+                      </span>
+                    }
+                  </p>
+                  <div class="wk-bars" role="img" aria-label="Time in focus for each of the last seven days">
+                    @for (d of weekView().days; track d.start) {
+                      <div class="wk-col" [class.today]="d.today">
+                        <span class="wk-val">{{ d.secs ? fmtDuration(d.secs) : "" }}</span>
+                        <div class="wk-track">
+                          <div class="wk-fill" [style.height.%]="d.secs ? (d.secs / weekView().max) * 100 : 0" [title]="d.label + ': ' + fmtDuration(d.secs)"></div>
+                        </div>
+                        <span class="wk-day">{{ d.label }}</span>
+                      </div>
+                    }
+                  </div>
+                </div>
+
+                <div>
+                  <h2 class="eyebrow">Most used</h2>
+                  <ul class="wk-apps">
+                    @for (a of weekView().apps; track a.name) {
+                      <li>
+                        <app-glyph [name]="a.name" [size]="26" />
+                        <span class="app-name" [title]="a.name">{{ a.name }}</span>
+                        <span class="s-dur">{{ fmtDuration(a.secs) }}</span>
+                        <span class="delta small" [class.up]="a.change.startsWith('+')" [class.down]="a.change.startsWith('-')">{{ a.change }}</span>
+                      </li>
+                    }
+                  </ul>
                 </div>
               </div>
-              <div>
-                <p class="summary">Most used this week</p>
-                <ul class="wk-apps">
-                  @for (a of weekView().apps; track a.name) {
-                    <li>
-                      <app-glyph [name]="a.name" [size]="20" />
-                      <span class="app-name">{{ a.name }}</span>
-                      <span class="mono dim">{{ fmtDuration(a.secs) }}</span>
-                      <span class="delta small" [class.up]="a.change.startsWith('+')" [class.down]="a.change.startsWith('-')">{{ a.change }}</span>
-                    </li>
-                  }
-                </ul>
-              </div>
-            </div>
-          }
+            }
+          </section>
         }
         @case ("forensics") {
           <div class="page-head">
@@ -877,6 +821,11 @@
                 @if (privacy.auditCheck(); as ac) {
                   <p class="small audit-line" [class.bad-text]="!ac.ok">
                     <app-icon [name]="ac.ok ? 'shield' : 'alert'" [size]="14" />Audit log: {{ ac.ok ? "intact" : "problem found" }}. {{ ac.message }}
+                  </p>
+                }
+                @if (privacy.warehouse(); as wa) {
+                  <p class="small audit-line" [class.bad-text]="!wa.ok">
+                    <app-icon [name]="wa.ok ? 'shield' : 'alert'" [size]="14" />Archive: {{ wa.ok ? "intact" : "problem found" }}. {{ wa.message }}
                   </p>
                 }
                 @if (!v.ok) {
@@ -985,7 +934,8 @@
               @if (privacy.audit().length === 0) {
                 <p class="dim small">No actions recorded yet.</p>
               } @else {
-                <table class="audit">
+                <div class="audit-scroll">
+                  <table class="audit">
                   <thead><tr><th>When</th><th>Action</th><th>Detail</th><th>Outcome</th></tr></thead>
                   <tbody>
                     @for (e of privacy.audit().slice(0, 40); track $index) {
@@ -998,6 +948,7 @@
                     }
                   </tbody>
                 </table>
+                </div>
               }
             </section>
           }
@@ -1029,15 +980,17 @@
               </div>
               <button type="button" class="ghost sm" [disabled]="engine.analysing()" (click)="engine.reanalyse()">{{ engine.analysing() ? "Analysing…" : "Refresh now" }}</button>
             </div>
-            <div class="setting">
-              <div>
-                <p class="setting-name">Preview with sample data</p>
-                <p class="dim small">Shows the interface with generated history. Your real data is untouched.</p>
+            @if (sampleDataOffered()) {
+              <div class="setting">
+                <div>
+                  <p class="setting-name">Preview with sample data</p>
+                  <p class="dim small">Shows the interface with generated history. Your real data is untouched.</p>
+                </div>
+                <button type="button" class="switch" role="switch" aria-label="Preview with sample data" [attr.aria-checked]="engine.demo()" (click)="engine.toggleDemo()">
+                  <span class="track"><span class="thumb"></span></span>
+                </button>
               </div>
-              <button type="button" class="switch" role="switch" aria-label="Preview with sample data" [attr.aria-checked]="engine.demo()" (click)="engine.toggleDemo()">
-                <span class="track"><span class="thumb"></span></span>
-              </button>
-            </div>
+            }
             <div class="setting stack-col">
               <div>
                 <p class="setting-name">Open an app by ID</p>
@@ -1048,6 +1001,158 @@
                 <button type="button" class="ghost sm" [disabled]="!uuidInput().trim()" (click)="engine.launchById(uuidInput())">Open</button>
               </div>
             </div>
+            <h2 class="section">Privacy and data</h2>
+
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Data health</p>
+                <p class="dim small">Whether collection is working. Everything is stored in C:\Automater_Database.</p>
+              </div>
+              @if (privacy.health(); as h) {
+                <dl class="health">
+                  <div><dt>Collecting since</dt><dd>{{ fmtDate(h.collecting_since) }}</dd></div>
+                  <div><dt>Last session</dt><dd>{{ ago(h.last_session_end) }}</dd></div>
+                  <div><dt>Sessions</dt><dd class="mono">{{ h.sessions }}</dd></div>
+                  <div><dt>Titles logged</dt><dd class="mono">{{ h.titles }}</dd></div>
+                  <div><dt>Data size</dt><dd class="mono">{{ fmtBytes(h.data_bytes) }}</dd></div>
+                  <div><dt>Last backup</dt><dd>{{ ago(h.last_backup) }}</dd></div>
+                </dl>
+                <p class="dim small">Backups go to {{ h.backup_folder }}. To use another drive, put its path in backup_dir.txt in the data folder.</p>
+                @if (healthWarnings().length) {
+                  <ul class="warnings">
+                    @for (w of healthWarnings(); track w) {
+                      <li><app-icon name="alert" [size]="14" />{{ w }}</li>
+                    }
+                  </ul>
+                }
+                @if (h.errors_recent.length) {
+                  <details class="errors">
+                    <summary>Recent problems</summary>
+                    <pre>{{ h.errors_recent.join("\n") }}</pre>
+                  </details>
+                }
+              } @else {
+                <p class="dim small">Loading…</p>
+              }
+            </div>
+
+            <div class="setting">
+              <div>
+                <p class="setting-name">Keep records for</p>
+                <p class="dim small">Older sessions and titles are deleted automatically. The integrity chain restarts over what is kept.</p>
+              </div>
+              <select class="input" aria-label="Retention" (change)="onRetention($event)">
+                @for (o of retentionOptions; track o.days) {
+                  <option [value]="o.days" [selected]="(privacy.settings()?.retention_days ?? 0) === o.days">{{ o.label }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Storage</p>
+                <p class="dim small">Recent days stay in full detail. Older sessions move into compact archive files that keep everything the pattern analysis needs in a small fraction of the space. Window titles from that period become keyword totals for the topics view.</p>
+              </div>
+              @if (privacy.warehouse(); as w) {
+                <dl class="health">
+                  <div><dt>Full detail</dt><dd class="mono">{{ w.hot_rows }} sessions</dd></div>
+                  <div><dt>Archived</dt><dd class="mono">{{ w.archived_rows }} sessions</dd></div>
+                  <div><dt>Archive size</dt><dd class="mono">{{ fmtBytes(w.archive_bytes) }}</dd></div>
+                  @if (w.ratio > 0) {
+                    <div><dt>Compared with CSV</dt><dd class="mono">about {{ w.ratio.toFixed(0) }}x smaller</dd></div>
+                  }
+                  <div><dt>Topic history</dt><dd class="mono">{{ w.topic_weeks }} {{ w.topic_weeks === 1 ? "week" : "weeks" }}</dd></div>
+                  <div><dt>Archive check</dt><dd [class.bad-text]="!w.ok">{{ w.ok ? "Intact" : "Problem found" }}</dd></div>
+                </dl>
+                @if (!w.ok) {
+                  <p class="small bad-text">{{ w.message }}</p>
+                }
+              }
+              <div class="inline">
+                <select class="input" aria-label="Keep detailed records for" (change)="onHotDays($event)">
+                  @for (d of hotDayOptions; track d) {
+                    <option [value]="d" [selected]="(privacy.settings()?.hot_days ?? 14) === d">Keep {{ d }} days in full detail</option>
+                  }
+                </select>
+                <button type="button" class="ghost sm" [disabled]="privacy.busy() === 'compact'" (click)="privacy.compactNow()">{{ privacy.busy() === "compact" ? "Archiving…" : "Archive now" }}</button>
+              </div>
+            </div>
+
+            <div class="setting">
+              <div>
+                <p class="setting-name">Suggest apps to open</p>
+                <p class="dim small">At most three quiet notifications an hour, after start-up or when you come back. Nothing opens unless you click Yes.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Suggest apps to open" [attr.aria-checked]="privacy.settings()?.suggestions_enabled ?? true" (click)="privacy.setSuggestions(!(privacy.settings()?.suggestions_enabled ?? true))">
+                <span class="track"><span class="thumb"></span></span>
+              </button>
+            </div>
+
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Apps whose window titles are never recorded</p>
+                <p class="dim small">Terminals, password managers, messaging and email apps are always excluded. Add more here, for example notepad.exe. Time in the app is still counted.</p>
+              </div>
+              <div class="tags">
+                @for (x of privacy.settings()?.excluded_exes ?? []; track x) {
+                  <span class="tag">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeExcluded(x)">×</button></span>
+                }
+                @if ((privacy.settings()?.excluded_exes ?? []).length === 0) {
+                  <span class="dim small">None added.</span>
+                }
+              </div>
+              <div class="inline">
+                <input class="input mono" type="text" spellcheck="false" placeholder="app name, for example notepad.exe" aria-label="App to exclude" [value]="newExcluded()" (input)="newExcluded.set(val($event))" (keydown.enter)="addExcluded()" />
+                <button type="button" class="ghost sm" [disabled]="!newExcluded().trim()" (click)="addExcluded()">Add</button>
+              </div>
+            </div>
+
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Extra folders apps may be opened from</p>
+                <p class="dim small">PersonaTrace only opens programs from Program Files, Windows and your AppData folder, never from temp or downloads. Add a folder such as D:\Games to allow more.</p>
+              </div>
+              <div class="tags">
+                @for (x of privacy.settings()?.extra_launch_roots ?? []; track x) {
+                  <span class="tag mono">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeRoot(x)">×</button></span>
+                }
+                @if ((privacy.settings()?.extra_launch_roots ?? []).length === 0) {
+                  <span class="dim small">None added.</span>
+                }
+              </div>
+              <div class="inline">
+                <input class="input mono" type="text" spellcheck="false" placeholder="D:\Games" aria-label="Folder to allow" [value]="newRoot()" (input)="newRoot.set(val($event))" (keydown.enter)="addRoot()" />
+                <button type="button" class="ghost sm" [disabled]="!newRoot().trim()" (click)="addRoot()">Add</button>
+              </div>
+            </div>
+
+            <div class="setting stack-col danger-zone">
+              <div>
+                <p class="setting-name">Delete my data</p>
+                <p class="dim small">Removes every recorded session and title, the integrity records, and all exports and backups. Your list of apps and your settings stay. This can't be undone.</p>
+              </div>
+              @if (!deleteOpen()) {
+                <div><button type="button" class="ghost sm danger" (click)="deleteOpen.set(true)"><app-icon name="trash" [size]="14" />Delete all recorded activity…</button></div>
+              } @else {
+                <div class="inline">
+                  <input class="input mono" type="text" spellcheck="false" placeholder="Type DELETE to confirm" aria-label="Type DELETE to confirm" [value]="deleteText()" (input)="deleteText.set(val($event))" (keydown.enter)="confirmDelete()" />
+                  <button type="button" class="ghost sm danger" [disabled]="deleteText().trim() !== 'DELETE' || privacy.busy() === 'delete'" (click)="confirmDelete()">{{ privacy.busy() === "delete" ? "Deleting…" : "Delete" }}</button>
+                  <button type="button" class="ghost sm" (click)="cancelDelete()">Cancel</button>
+                </div>
+              }
+            </div>
+
+            @if (!privacy.settings()?.consent_at && privacy.settings() !== null) {
+              <div class="setting">
+                <div>
+                  <p class="setting-name">Tracking is off</p>
+                  <p class="dim small">You haven't accepted the consent screen yet, so nothing is being recorded.</p>
+                </div>
+                <button type="button" class="cta sm" (click)="privacy.reopenConsent()">Review and start</button>
+              </div>
+            }
+
+            <p class="dim small shortcut-hint">Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>P</kbd> anywhere to open the quick actions.</p>
             <p class="note">
               PersonaTrace records which app is in focus, its window title, and when you start and stop using it. It never records keystrokes or screen contents. Titles from terminals, password managers, messaging and email apps are replaced with "Redacted". Everything stays on this computer.
             </p>

@@ -14,6 +14,32 @@ export interface AppSettings {
   excluded_exes: string[];
   extra_launch_roots: string[];
   suggestions_enabled: boolean;
+  hot_days: number;
+}
+export interface WarehouseStatus {
+  partitions: number;
+  archived_rows: number;
+  archive_bytes: number;
+  csv_equivalent_bytes: number;
+  ratio: number;
+  archived_until: string | null;
+  hot_rows: number;
+  hot_bytes: number;
+  topic_weeks: number;
+  ok: boolean;
+  message: string;
+}
+export interface Topic {
+  term: string;
+  minutes: number;
+  recent_minutes: number;
+  app: string;
+}
+export interface TopicsReport {
+  ready: boolean;
+  message: string;
+  titles_seen: number;
+  topics: Topic[];
 }
 export interface DataHealth {
   collecting_since: string | null;
@@ -87,6 +113,8 @@ export class PrivacyService {
   verify = signal<VerifyReport | null>(null);
   auditCheck = signal<AuditVerify | null>(null);
   week = signal<WeekSummary | null>(null);
+  warehouse = signal<WarehouseStatus | null>(null);
+  topics = signal<TopicsReport | null>(null);
   anomalies = signal<AnomalyReport | null>(null);
   selftest = signal<SelfTest | null>(null);
   /** Name of the action that is running, or "" when idle. */
@@ -118,12 +146,16 @@ export class PrivacyService {
         if (tab === "forensics") {
           void this.loadAudit();
           void this.runVerify(false);
+          void this.loadWarehouse();
           void this.loadAuditCheck();
           void this.loadAnomalies();
           void this.loadHealth();
         } else if (tab === "settings") {
           void this.loadSettings();
           void this.loadHealth();
+          void this.loadWarehouse();
+        } else if (tab === "patterns") {
+          void this.loadTopics();
         }
       });
     });
@@ -234,6 +266,50 @@ export class PrivacyService {
       if (record) this.busy.set("");
     }
   }
+  async loadWarehouse(): Promise<void> {
+    try {
+      this.warehouse.set(await invoke<WarehouseStatus>("warehouse_status"));
+    } catch {
+      /* ignore */
+    }
+  }
+  async loadTopics(): Promise<void> {
+    try {
+      this.topics.set(await invoke<TopicsReport>("get_topics"));
+    } catch {
+      /* ignore */
+    }
+  }
+  async compactNow(): Promise<void> {
+    if (this.engine.demo()) {
+      this.engine.notify("Archiving works on your real records. Turn off sample data first.");
+      return;
+    }
+    this.busy.set("compact");
+    try {
+      this.engine.notify(await invoke<string>("compact_now"));
+      await Promise.all([this.loadWarehouse(), this.loadHealth(), this.loadAudit()]);
+    } catch (e) {
+      this.fail("Couldn't archive", e);
+    } finally {
+      this.busy.set("");
+    }
+  }
+  setHotDays(days: number): Promise<void> {
+    return this.apply("set_hot_days", { days }, "Couldn't change the setting");
+  }
+  async openResource(term: string, kind: "tutorials" | "papers" | "videos"): Promise<void> {
+    if (this.engine.demo()) {
+      this.engine.notify("These links search the web for the topic. Sample topics are only a preview.");
+      return;
+    }
+    try {
+      await invoke("open_resource_search", { term, kind });
+    } catch (e) {
+      this.fail("Couldn't open the search", e);
+    }
+  }
+
   async loadAuditCheck(): Promise<void> {
     try {
       this.auditCheck.set(await invoke<AuditVerify>("verify_audit"));

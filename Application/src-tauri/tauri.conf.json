@@ -14,9 +14,9 @@
       {
         "label": "main",
         "title": "PersonaTrace",
-        "width": 960,
-        "height": 700,
-        "minWidth": 480,
+        "width": 1180,
+        "height": 720,
+        "minWidth": 640,
         "minHeight": 520,
         "center": true,
         "visible": false,

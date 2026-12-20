@@ -18,7 +18,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppView, Recommendations } from "./insights.types";
 import { AppGlyphComponent, AppIconComponent, BlueprintComponent } from "./ui.components";
-import { PrivacyService } from "./privacy.service";
+import { PrivacyService, type Topic, type TopicsReport } from "./privacy.service";
 
 interface PaletteItem {
   id: string;
@@ -46,6 +46,9 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly hours = Array.from({ length: 24 }, (_, h) => h);
   readonly categories = Object.keys(CATEGORY_COLORS) as Category[];
   readonly catColors = CATEGORY_COLORS;
+  /** Sample-data previews are only offered while there is too little real history to learn from
+   *  (the engine itself calls fewer than 20 sessions "learning"). While sample mode is on it stays true, so it can be switched off. */
+  readonly sampleDataOffered = computed(() => this.engine.demo() || this.engine.sessions().length < 20);
   readonly layouts: { id: Layout; label: string }[] = [
     { id: "main-side", label: "Main + sidebar" },
     { id: "split", label: "Split 50/50" },
@@ -58,6 +61,7 @@ export class AppComponent implements OnInit, OnDestroy {
     { hour: 16, time: "16:00", label: "Late afternoon" },
     { hour: 20, time: "20:00", label: "Evening" },
   ];
+  readonly hotDayOptions = [3, 7, 14, 30, 60];
   readonly boosts = [10, 15, 25, 40];
 
   /** True only inside the Tauri shell (false under plain `ng serve` in a browser). */
@@ -409,6 +413,32 @@ export class AppComponent implements OnInit, OnDestroy {
     await this.savePng(canvas, "persona");
   }
 
+  /** Sample topics for the preview mode; real ones come from the title trail. */
+  private static readonly DEMO_TOPICS: TopicsReport = {
+    ready: true,
+    message: "Sample topics, for preview only.",
+    titles_seen: 0,
+    topics: [
+      { term: "machine learning", minutes: 412, recent_minutes: 188, app: "Google Chrome" },
+      { term: "design systems", minutes: 266, recent_minutes: 120, app: "Figma" },
+      { term: "angular signals", minutes: 198, recent_minutes: 150, app: "Visual Studio Code" },
+      { term: "typography", minutes: 87, recent_minutes: 20, app: "Google Chrome" },
+    ],
+  };
+  topicsView = computed<TopicsReport | null>(() =>
+    this.engine.demo() ? AppComponent.DEMO_TOPICS : this.privacy.topics(),
+  );
+  fmtMinutes(m: number): string {
+    return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
+  }
+  topicWidth(minutes: number, all: Topic[]): number {
+    const max = Math.max(1, ...all.map((t) => t.minutes));
+    return Math.max(3, Math.round((minutes / max) * 100));
+  }
+  onHotDays(e: Event): void {
+    void this.privacy.setHotDays(+(e.target as HTMLSelectElement).value);
+  }
+
   anomalyIds = computed(() => new Set((this.privacy.anomalies()?.anomalies ?? []).map((a) => a.id)));
   isToday = computed(() => this.timelineDay() >= AppComponent.startOfDay(this.engine.now()));
   timelineLabel = computed(() => {
@@ -544,8 +574,12 @@ export class AppComponent implements OnInit, OnDestroy {
     } else if (e.key === "Escape" && this.engine.commandPaletteOpen()) {
       this.closePalette();
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && this.engine.activeTab() === "predictions") {
+      if (this.engine.commandPaletteOpen() || this.privacy.needsConsent() || this.isLaunching()) return;
       const h = this.engine.hero();
-      if (h) this.engine.runWorkspace(h.ws);
+      if (h) {
+        e.preventDefault();
+        this.engine.runWorkspace(h.ws);
+      }
     }
   }
 
@@ -592,7 +626,10 @@ export class AppComponent implements OnInit, OnDestroy {
     return r.apps.map((a) => a.name);
   }
   explain(r: Ranked): string {
-    return "Ranked first because " + r.reasons.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1)).join(", ") + ".";
+    const parts = r.reasons.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1).replace(/\.+$/, ""));
+    if (!parts.length) return "Ranked first from your recent history.";
+    const list = parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0];
+    return "Ranked first because " + list + ".";
   }
   pct(x: number): number {
     return Math.round(x * 100);
@@ -622,7 +659,7 @@ export class AppComponent implements OnInit, OnDestroy {
     return c.category ? CATEGORY_COLORS[c.category] : "transparent";
   }
   ringOffset(pct: number): number {
-    return 213.6 * (1 - pct / 100);
+    return 213.6 * (1 - Math.min(100, Math.max(0, pct)) / 100);
   }
   isLaunching(): boolean {
     return this.engine.launch().state === "running";
