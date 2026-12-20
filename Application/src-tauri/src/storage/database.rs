@@ -1,7 +1,7 @@
 use chrono::{DateTime, Local, Utc};
 use csv::{Reader, Writer, WriterBuilder};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -13,6 +13,9 @@ use crate::storage::audit;
 use crate::storage::integrity;
 use crate::storage::policy::is_title_redacted;
 use crate::storage::settings;
+use crate::storage::warehouse;
+use crate::system::appname;
+use crate::intelligence::topics;
 
 pub const PATH: &str = "C:\\Automater_Database";
 const APP_USAGE_CSV_FILE: &str = "app_usage.csv";
@@ -125,7 +128,25 @@ pub struct AppDatabase {
     /// Hash of the newest line in integrity.csv (see integrity.rs).
     pub chain_tip: String,
     title_track: Option<TitleTrack>,
+    /// How many rows at the start of `app_usage` come from the warehouse (older than the
+    /// CSV files). The rest of the list is what app_usage.csv holds.
+    pub cold_len: usize,
+    /// The CSV files still contain rows that were already archived; clean up when possible.
+    hot_dirty: bool,
 }
+
+/// What one compaction moved into the warehouse.
+#[derive(Debug, Clone)]
+pub struct CompactSummary {
+    pub rows: usize,
+    pub bytes: u64,
+    pub file: String,
+    pub titles_folded: usize,
+}
+
+/// Compaction waits until at least this many old rows, or a week of them, have piled up.
+const COMPACT_MIN_ROWS: usize = 1500;
+const COMPACT_MIN_SPAN_DAYS: i64 = 7;
 
 /// Used so a locked apps.csv is logged once, not every 10 seconds.
 static APPS_REWRITE_FAILING: AtomicBool = AtomicBool::new(false);
@@ -153,6 +174,19 @@ fn append_title(at: DateTime<Utc>, app_id: Uuid, title: &str) {
             }
         }
     }
+}
+
+/// Writes rows to a CSV file with the usual header (used for the full export).
+pub fn write_rows_csv(path: &Path, rows: &[AppRow]) -> Result<(), String> {
+    let mut w = WriterBuilder::new()
+        .has_headers(false)
+        .from_path(path)
+        .map_err(|e| e.to_string())?;
+    w.write_record(APP_USAGE_HEADERS).map_err(|e| e.to_string())?;
+    for r in rows {
+        w.serialize(r).map_err(|e| e.to_string())?;
+    }
+    w.flush().map_err(|e| e.to_string())
 }
 
 /// Replaces the usage file with exactly these rows. Written to a temp file and renamed.
@@ -198,7 +232,7 @@ fn rewrite_titles_file(rows: &[TitleRow]) -> Result<(), String> {
     fs::rename(&tmp, dir.join(TITLES_CSV_FILE)).map_err(|e| e.to_string())
 }
 
-fn read_titles_from_disk() -> Vec<TitleRow> {
+pub fn read_titles_from_disk() -> Vec<TitleRow> {
     let Ok(mut rdr) = Reader::from_path(Path::new(PATH).join(TITLES_CSV_FILE)) else {
         return Vec::new();
     };
@@ -272,11 +306,19 @@ impl AppDatabase {
             }
         }
 
+        // apps recorded under a framework name such as "Electron" get a proper name
+        for a in database.apps.values_mut() {
+            if appname::is_generic(&a.application_name) {
+                a.application_name = appname::better_name(&a.executable_name, a.executable_path.as_deref());
+            }
+        }
+
+        let mut hot_rows: Vec<AppRow> = Vec::new();
         match Reader::from_path(directory.join(APP_USAGE_CSV_FILE)) {
             Ok(mut rdr) => {
                 for result in rdr.deserialize::<AppRow>() {
                     match result {
-                        Ok(row) => database.app_usage.push(row),
+                        Ok(row) => hot_rows.push(row),
                         Err(e) => {
                             println!("Error reading app usage row: {}", e);
                             let msg = "Error Reading App Usage Rows: ".to_owned() + &e.to_string();
@@ -298,7 +340,35 @@ impl AppDatabase {
             create_with_header(&directory.join(TITLES_CSV_FILE), &TITLES_HEADERS);
         }
 
-        database.chain_tip = integrity::reconcile(&database.app_usage);
+        // Older sessions live in the warehouse; the CSV files hold the recent ones.
+        let archive = warehouse::load_all();
+        for problem in &archive.problems {
+            log_error(problem);
+        }
+        let archived_keys: HashSet<(Uuid, i64)> = archive
+            .rows
+            .iter()
+            .map(|r| (r.app_id, r.started_at.timestamp_millis()))
+            .collect();
+        database.cold_len = archive.rows.len();
+        database.app_usage = archive.rows;
+        let mut leftovers = 0usize;
+        for r in hot_rows {
+            // a row in both places means a clean-up was interrupted: the archive wins
+            if archived_keys.contains(&(r.app_id, r.started_at.timestamp_millis())) {
+                leftovers += 1;
+            } else {
+                database.app_usage.push(r);
+            }
+        }
+        if leftovers > 0 {
+            if let Err(e) = database.cleanup_hot_files() {
+                log_error(&format!("could not finish an interrupted archive clean-up: {e}"));
+                database.hot_dirty = true;
+            }
+        }
+
+        database.chain_tip = integrity::reconcile(&database.app_usage[database.cold_len..]);
 
         if let Some(days) = settings::get().retention_days {
             if let Err(e) = database.prune_older_than(days) {
@@ -312,6 +382,10 @@ impl AppDatabase {
     fn get_or_add_app(&mut self, name: &str, exe: &str, path: &str, now: DateTime<Utc>) -> Uuid {
         if let Some(a) = self.apps.values_mut().find(|a| a.executable_name == exe) {
             a.last_seen = now;
+            // an app first stored as "Electron" gets its real name as soon as it is seen again
+            if appname::is_generic(&a.application_name) && !appname::is_generic(name) {
+                a.application_name = name.to_string();
+            }
             return a.app_id;
         }
         let info = AppInfo {
@@ -480,24 +554,43 @@ impl AppDatabase {
         }
     }
 
-    /// Deletes everything older than `days` from the usage and titles files, then starts the
-    /// integrity chain again over what is left. Returns how many usage rows were removed.
+    /// Deletes everything older than `days`: archived sessions and keyword totals as well as
+    /// the CSV files. The integrity chain restarts over what is kept. Returns how many
+    /// sessions were removed.
     pub fn prune_older_than(&mut self, days: u32) -> Result<usize, String> {
         let cutoff = Utc::now() - chrono::Duration::days(days as i64);
-        let kept: Vec<AppRow> = self
-            .app_usage
+
+        // the warehouse first; memory follows because both are in time order
+        let cold_removed = warehouse::prune_older_than(cutoff)?;
+        let n = self.app_usage[..self.cold_len]
+            .iter()
+            .take_while(|r| r.ended_at < cutoff)
+            .count();
+        if n > 0 {
+            self.app_usage.drain(..n);
+            self.cold_len -= n;
+        }
+
+        let kept: Vec<AppRow> = self.app_usage[self.cold_len..]
             .iter()
             .filter(|r| r.ended_at >= cutoff)
             .cloned()
             .collect();
-        let removed = self.app_usage.len() - kept.len();
+        let removed = (self.app_usage.len() - self.cold_len) - kept.len();
 
         let titles = read_titles_from_disk();
         let kept_titles: Vec<TitleRow> = titles.iter().filter(|t| t.at >= cutoff).cloned().collect();
         let titles_removed = titles.len() - kept_titles.len();
 
         if removed == 0 && titles_removed == 0 {
-            return Ok(0);
+            if cold_removed > 0 {
+                audit::log(
+                    "retention",
+                    &format!("removed {cold_removed} archived sessions older than {days} days"),
+                    "ok",
+                );
+            }
+            return Ok(cold_removed);
         }
 
         // One safety copy in case a line could not be read earlier and is about to be dropped.
@@ -508,19 +601,123 @@ impl AppDatabase {
         rewrite_titles_file(&kept_titles)?;
         self.chain_tip = integrity::rebuild(&kept)?;
         self.unsaved_rows.clear(); // queued rows are already part of app_usage
-        self.app_usage = kept;
+        self.app_usage.truncate(self.cold_len);
+        self.app_usage.extend(kept);
 
         audit::log(
             "retention",
-            &format!("removed {removed} sessions and {titles_removed} titles older than {days} days"),
+            &format!(
+                "removed {} sessions and {titles_removed} titles older than {days} days",
+                removed + cold_removed
+            ),
             "ok",
         );
-        Ok(removed)
+        Ok(removed + cold_removed)
+    }
+
+    /// Moves sessions older than `hot_days` out of the CSV files into the warehouse, and
+    /// turns the titles from that period into keyword totals. Does nothing until there is
+    /// enough to move (about a week, or 1500 sessions) unless `force` is set.
+    pub fn compact(&mut self, force: bool) -> Result<Option<CompactSummary>, String> {
+        if self.hot_dirty && self.cleanup_hot_files().is_ok() {
+            self.hot_dirty = false;
+        }
+
+        let hot_days = settings::get().hot_days;
+        let cutoff = Utc::now() - chrono::Duration::days(hot_days as i64);
+        let n = self.app_usage[self.cold_len..]
+            .iter()
+            .take_while(|r| r.ended_at < cutoff)
+            .count();
+        if n == 0 {
+            return Ok(None);
+        }
+        let end = self.cold_len + n;
+        let first = self.app_usage[self.cold_len].started_at;
+        let last = self.app_usage[end - 1].ended_at;
+        if !force && n < COMPACT_MIN_ROWS && (last - first) < chrono::Duration::days(COMPACT_MIN_SPAN_DAYS) {
+            return Ok(None);
+        }
+
+        // 1. keyword totals from the titles that are about to go (safe to repeat: see folded_until)
+        let all_titles = read_titles_from_disk();
+        let mut store = warehouse::read_terms();
+        let folded_from = store.folded_until;
+        let to_fold: Vec<&TitleRow> = all_titles
+            .iter()
+            .filter(|t| t.at < cutoff && folded_from.map_or(true, |f| t.at >= f))
+            .collect();
+        let titles_folded = to_fold.len();
+        let weighed = topics::weigh_titles(&to_fold, &self.app_usage[self.cold_len..end], &self.apps);
+        topics::fold(&mut store, weighed);
+        store.folded_until = Some(cutoff);
+        warehouse::write_terms(&store)?;
+
+        // 2. the sessions themselves
+        let mut rows: Vec<AppRow> = self.app_usage[self.cold_len..end].to_vec();
+        warehouse::trim_titles(&mut rows);
+        let info = warehouse::archive_rows(&rows, cutoff)?;
+
+        // 3. from here on the archive owns these rows; memory looks like a reload would
+        for (slot, r) in self.app_usage[self.cold_len..end].iter_mut().zip(rows) {
+            *slot = r;
+        }
+        self.cold_len = end;
+
+        // 4. the CSV files keep only the recent part
+        let remaining: Vec<AppRow> = self.app_usage[self.cold_len..].to_vec();
+        let remaining_titles: Vec<TitleRow> = all_titles.into_iter().filter(|t| t.at >= cutoff).collect();
+        match rewrite_usage_file(&remaining) {
+            Ok(()) => {
+                self.unsaved_rows.clear(); // queued rows are inside `remaining`
+                let titles_result = rewrite_titles_file(&remaining_titles);
+                let chain_result = integrity::rebuild(&remaining);
+                match (titles_result, chain_result) {
+                    (Ok(()), Ok(tip)) => self.chain_tip = tip,
+                    (t, c) => {
+                        self.hot_dirty = true;
+                        log_error(&format!(
+                            "archive clean-up incomplete: {:?} {:?}",
+                            t.err(),
+                            c.err()
+                        ));
+                    }
+                }
+            }
+            Err(e) => {
+                self.hot_dirty = true;
+                log_error(&format!("archive clean-up incomplete: {e}"));
+            }
+        }
+
+        warehouse::log_summary(&info, titles_folded);
+        Ok(Some(CompactSummary {
+            rows: info.rows,
+            bytes: info.bytes,
+            file: info.file,
+            titles_folded,
+        }))
+    }
+
+    /// Rewrites the CSV files from memory so they hold exactly the recent rows.
+    fn cleanup_hot_files(&mut self) -> Result<(), String> {
+        let hot: Vec<AppRow> = self.app_usage[self.cold_len..].to_vec();
+        rewrite_usage_file(&hot)?;
+        self.unsaved_rows.clear();
+        if let Some(until) = warehouse::archived_until() {
+            let titles: Vec<TitleRow> = read_titles_from_disk().into_iter().filter(|t| t.at >= until).collect();
+            rewrite_titles_file(&titles)?;
+        }
+        self.chain_tip = integrity::rebuild(&hot)?;
+        Ok(())
     }
 
     /// Wipes all recorded activity: sessions, titles and the integrity chain.
     /// The list of known apps and the settings are kept.
     pub fn delete_all_activity(&mut self) -> Result<(), String> {
+        warehouse::delete_all()?;
+        self.cold_len = 0;
+        self.hot_dirty = false;
         self.app_usage.clear();
         self.unsaved_rows.clear();
         self.current = None;

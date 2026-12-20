@@ -3,4 +3,4 @@ pub mod insights;
 pub mod nlp;
 pub mod persona;
 pub mod recommender;
-pub mod workflows;
+pub mod topics;

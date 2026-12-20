@@ -1,3 +1,4 @@
+pub mod appname;
 pub mod execution;
 pub mod icons;
 pub mod idle;

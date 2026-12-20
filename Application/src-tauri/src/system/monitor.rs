@@ -1,4 +1,5 @@
 use crate::storage::database::{AppDatabase, WindowInfo};
+use crate::system::appname;
 use crate::system::idle::idle_seconds;
 use active_win_pos_rs::get_active_window;
 use chrono::Utc;
@@ -25,15 +26,21 @@ pub fn start(
                 continue;
             }
 
-            let win = get_active_window().ok().map(|w| WindowInfo {
-                app_name: w.app_name,
-                exe_name: w
+            let win = get_active_window().ok().map(|w| {
+                let exe_name = w
                     .process_path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                exe_path: w.process_path.to_string_lossy().into_owned(),
-                title: w.title,
+                    .unwrap_or_default();
+                let exe_path = w.process_path.to_string_lossy().into_owned();
+                // Electron apps often report "Electron" as their name; use their own instead
+                let app_name = appname::display_name(&w.app_name, &exe_name, Some(&exe_path));
+                WindowInfo {
+                    app_name,
+                    exe_name,
+                    exe_path,
+                    title: w.title,
+                }
             });
 
             if let Ok(mut d) = db.lock() {

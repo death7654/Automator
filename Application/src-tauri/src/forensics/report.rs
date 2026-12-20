@@ -9,6 +9,7 @@ use crate::storage::audit::{self, AuditEntry};
 use crate::storage::database::{AppInfo, AppRow, PATH};
 use crate::storage::integrity::{self, VerifyReport};
 use crate::storage::settings;
+use crate::storage::warehouse;
 use chrono::{DateTime, Local, Utc};
 use std::collections::HashMap;
 use std::fs;
@@ -117,6 +118,13 @@ pub fn build(
         verify.usage_rows, verify.chain_rows
     ));
 
+    let archive = warehouse::verify();
+    h.push_str(&format!(
+        "<p class=\"{}\"><strong>Archive: {}</strong> {}</p>",
+        if archive.ok { "ok" } else { "bad" },
+        if archive.ok { "intact." } else { "problem found." },
+        esc(&archive.message)
+    ));
     let audit_check = audit::verify();
     h.push_str(&format!(
         "<p class=\"{}\"><strong>Audit log: {}</strong> {}</p>",

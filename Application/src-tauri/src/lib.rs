@@ -4,9 +4,9 @@ mod intelligence;
 mod storage;
 mod system;
 
-use intelligence::insights;
+use intelligence::{insights, topics};
 use forensics::{anomaly, health, report};
-use storage::{audit, database, integrity, maintenance, settings};
+use storage::{audit, database, integrity, maintenance, settings, warehouse};
 use system::{execution, icons, idle, monitor, notification, suggestions};
 
 use chrono::{DateTime, Local, Timelike, Utc};
@@ -458,6 +458,100 @@ async fn get_app_icons() -> Result<HashMap<String, String>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Subjects you spend time on, from the title trail and the archived keyword totals.
+#[tauri::command]
+async fn get_topics(db: State<'_, Db>) -> Result<topics::TopicsReport, String> {
+    let (rows, apps) = {
+        let d = db.lock().unwrap_or_else(|e| e.into_inner());
+        (d.app_usage[d.cold_len..].to_vec(), d.apps.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let titles = database::read_titles_from_disk();
+        topics::compute(&titles, &rows, &apps, &warehouse::read_terms(), Utc::now())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Opens a web search for a topic in the default browser. The search is only started when
+/// the user clicks a link; nothing is sent anywhere before that.
+#[tauri::command]
+fn open_resource_search(term: String, kind: String) -> Result<(), String> {
+    let clean: String = term
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .take(60)
+        .collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        return Err("Nothing to search for.".to_string());
+    }
+    let mut q = String::new();
+    for c in clean.chars() {
+        if c.is_ascii_alphanumeric() {
+            q.push(c);
+        } else if c == ' ' {
+            q.push('+');
+        } else {
+            for b in c.to_string().bytes() {
+                q.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    let url = match kind.as_str() {
+        "papers" => format!("https://scholar.google.com/scholar?q={q}"),
+        "videos" => format!("https://www.youtube.com/results?search_query={q}"),
+        _ => format!("https://www.google.com/search?q={q}+tutorial"),
+    };
+    audit::log("resources", &format!("{kind} search for \"{clean}\""), "opened in browser");
+    std::process::Command::new("explorer")
+        .arg(&url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn warehouse_status(db: State<'_, Db>) -> Result<warehouse::WarehouseStatus, String> {
+    let hot_rows = {
+        let d = db.lock().unwrap_or_else(|e| e.into_inner());
+        d.app_usage.len() - d.cold_len
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let size = |f: &str| {
+            std::fs::metadata(std::path::Path::new(database::PATH).join(f))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        };
+        warehouse::status(hot_rows, size("app_usage.csv"), size("titles.csv"))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Archives everything older than the detailed-records window now, instead of waiting.
+#[tauri::command]
+fn compact_now(db: State<'_, Db>) -> Result<String, String> {
+    let mut d = db.lock().unwrap_or_else(|e| e.into_inner());
+    match d.compact(true)? {
+        Some(s) => Ok(format!(
+            "Archived {} sessions into {} ({} KB) and folded {} titles into topic totals.",
+            s.rows,
+            s.file,
+            (s.bytes as f64 / 1024.0).ceil() as u64,
+            s.titles_folded
+        )),
+        None => Ok("Nothing is older than the detailed-records window yet.".to_string()),
+    }
+}
+
+#[tauri::command]
+fn set_hot_days(days: u32) -> Result<settings::Settings, String> {
+    let next = settings::update(|s| s.hot_days = days)?;
+    audit::log("settings", &format!("detailed records kept for {} days", next.hot_days), "ok");
+    Ok(next)
+}
+
 #[tauri::command]
 fn verify_audit() -> audit::AuditVerify {
     audit::verify()
@@ -758,6 +852,11 @@ pub fn run() {
             anomaly_selftest,
             get_audit,
             verify_audit,
+            get_topics,
+            open_resource_search,
+            warehouse_status,
+            compact_now,
+            set_hot_days,
             get_app_icons,
             week_summary,
             save_png,

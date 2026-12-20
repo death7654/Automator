@@ -1,5 +1,6 @@
-use crate::storage::database::{AppDatabase, PATH, log_error};
+use crate::storage::database::{self, AppDatabase, PATH, log_error};
 use crate::storage::settings;
+use crate::storage::warehouse;
 use chrono::{DateTime, Local, Utc};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -60,6 +61,22 @@ pub fn write_meta(device_id: Uuid) {
 }
 
 // ---------- copying ----------
+
+/// Copies the warehouse folder (archive files, manifest and keyword totals).
+fn copy_warehouse(dest: &Path) -> Result<(), String> {
+    let src = warehouse::dir();
+    if !src.exists() {
+        return Ok(());
+    }
+    let target = dest.join("warehouse");
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    for e in fs::read_dir(&src).map_err(|e| e.to_string())?.flatten() {
+        if e.path().is_file() {
+            fs::copy(e.path(), target.join(e.file_name())).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
 
 fn copy_files(dest: &Path, files: &[&str]) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|e| format!("create {}: {}", dest.display(), e))?;
@@ -134,7 +151,7 @@ fn run_backup_if_due(db: &Db) {
     // Holding the lock means no append can happen mid-copy, so the copy is a clean snapshot
     let result = {
         let _guard = db.lock();
-        copy_files(&dest, BACKUP_FILES)
+        copy_files(&dest, BACKUP_FILES).and_then(|_| copy_warehouse(&dest))
     };
 
     match result {
@@ -160,6 +177,12 @@ pub fn start_backup_thread(db: Db) {
                     }
                 }
             }
+            // move old sessions out of the CSV files into the warehouse
+            if let Ok(mut d) = db.lock() {
+                if let Err(e) = d.compact(false) {
+                    log_error(&format!("archiving failed: {e}"));
+                }
+            }
             run_backup_if_due(&db);
             std::thread::sleep(Duration::from_secs(3600));
         }
@@ -173,8 +196,11 @@ pub fn export_for_analysis(db: &Db) -> Result<PathBuf, String> {
         .join("exports")
         .join(format!("export_{}", Local::now().format("%Y-%m-%d_%H%M%S")));
     {
-        let _guard = db.lock();
+        let guard = db.lock().unwrap_or_else(|e| e.into_inner());
         copy_files(&dest, EXPORT_FILES)?;
+        copy_warehouse(&dest)?;
+        // one CSV with every session, archived ones included, for analysis outside the app
+        database::write_rows_csv(&dest.join("app_usage_full.csv"), &guard.app_usage)?;
     }
     Ok(dest)
 }

@@ -27,6 +27,9 @@ pub struct Settings {
     pub extra_launch_roots: Vec<String>,
     /// Allow occasional "Open these apps?" notifications.
     pub suggestions_enabled: bool,
+    /// Days of full-detail records kept in the CSV files. Older sessions are moved into the
+    /// compact warehouse files (see warehouse.rs).
+    pub hot_days: u32,
 }
 
 impl Default for Settings {
@@ -37,6 +40,7 @@ impl Default for Settings {
             excluded_exes: Vec::new(),
             extra_launch_roots: Vec::new(),
             suggestions_enabled: true,
+            hot_days: 14,
         }
     }
 }
@@ -74,6 +78,7 @@ pub fn update<F: FnOnce(&mut Settings)>(change: F) -> Result<Settings, String> {
 
     next.excluded_exes = clean_list(&next.excluded_exes, true);
     next.extra_launch_roots = clean_list(&next.extra_launch_roots, false);
+    next.hot_days = next.hot_days.clamp(3, 120);
     if let Some(d) = next.retention_days {
         next.retention_days = if d == 0 { None } else { Some(d.min(3650)) };
     }
