@@ -14,6 +14,7 @@ export interface AppSettings {
   excluded_exes: string[];
   extra_launch_roots: string[];
   suggestions_enabled: boolean;
+  suggestion_max_apps: number;
   hot_days: number;
 }
 export interface WarehouseStatus {
@@ -214,6 +215,9 @@ export class PrivacyService {
   }
   setRetention(days: number | null): Promise<void> {
     return this.apply("set_retention", { days }, "Couldn't change retention").then(() => this.loadHealth());
+  }
+  setSuggestionApps(count: number): Promise<void> {
+    return this.apply("set_suggestion_apps", { count }, "Couldn't change the setting");
   }
   setSuggestions(enabled: boolean): Promise<void> {
     return this.apply("set_suggestions", { enabled }, "Couldn't change suggestions");

@@ -42,6 +42,12 @@ pub fn start(
                     title: w.title,
                 }
             });
+            // System flyouts and the lock screen are not apps the user opened
+            let win = win.filter(|w| {
+                !["ShellHost.exe", "LockApp.exe"]
+                    .iter()
+                    .any(|n| w.exe_name.eq_ignore_ascii_case(n))
+            });
 
             if let Ok(mut d) = db.lock() {
                 d.tick(device_id, win, Utc::now(), idle_seconds());

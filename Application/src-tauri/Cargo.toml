@@ -36,6 +36,7 @@ active-win-pos-rs = "0.11.0"
 windows-sys = { version = "0.59", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_SystemInformation",
+    "Win32_System_RemoteDesktop",
 ] }
 win32_notif = "0.16.0"
 

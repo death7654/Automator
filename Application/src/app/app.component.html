@@ -450,12 +450,21 @@
                 @for (h of engine.habits(); track h.key) {
                   <article class="habit">
                     <div class="habit-icons">
-                      <app-glyph [name]="h.nameA" [size]="28" />
-                      <span class="dim">then</span>
-                      <app-glyph [name]="h.nameB" [size]="28" />
+                      @for (a of h.apps; track a.id; let last = $last) {
+                        <app-glyph [name]="a.name" [size]="28" />
+                        @if (!last) {
+                          <span class="habit-sep" aria-hidden="true">›</span>
+                        }
+                      }
                     </div>
-                    <p class="habit-text">After <strong>{{ h.nameA }}</strong>, you open <strong>{{ h.nameB }}</strong> within five minutes.</p>
-                    <p class="mono dim small">{{ h.pct }}% confidence · observed {{ h.count }} of {{ h.total }} times</p>
+                    <p class="habit-text">
+                      After <strong>{{ h.apps[0].name }}</strong>, you usually open
+                      @for (a of h.apps.slice(1); track a.id; let last = $last; let i = $index) {
+                        <strong>{{ a.name }}</strong>@if (!last) {<span>, then </span>}
+                      }
+                      <span class="dim">, each within five minutes of the last.</span>
+                    </p>
+                    <p class="mono dim small">{{ h.pct }}% at the weakest step · seen at least {{ h.count }} times · {{ h.apps.length }} apps</p>
                     @if (engine.isConverted(h)) {
                       <button type="button" class="ghost sm done" disabled><app-icon name="check" [size]="13" />Added to Workspaces</button>
                     } @else {
@@ -1081,11 +1090,23 @@
             <div class="setting">
               <div>
                 <p class="setting-name">Suggest apps to open</p>
-                <p class="dim small">At most three quiet notifications an hour, after start-up or when you come back. Nothing opens unless you click Yes.</p>
+                <p class="dim small">At most three quiet notifications an hour, a minute after you sign in or unlock your PC. Nothing opens unless you click Yes. Apps that need an extra confirmation are never offered this way.</p>
               </div>
               <button type="button" class="switch" role="switch" aria-label="Suggest apps to open" [attr.aria-checked]="privacy.settings()?.suggestions_enabled ?? true" (click)="privacy.setSuggestions(!(privacy.settings()?.suggestions_enabled ?? true))">
                 <span class="track"><span class="thumb"></span></span>
               </button>
+            </div>
+
+            <div class="setting">
+              <div>
+                <p class="setting-name">Apps per suggestion</p>
+                <p class="dim small">The most apps one notification may offer to open together. Only apps that score close to the best match are included, so it is often fewer.</p>
+              </div>
+              <select class="input" aria-label="Most apps per suggestion" (change)="onSuggestionApps($event)">
+                @for (n of suggestionAppOptions; track n) {
+                  <option [value]="n" [selected]="(privacy.settings()?.suggestion_max_apps ?? 4) === n">Up to {{ n }} {{ n === 1 ? "app" : "apps" }}</option>
+                }
+              </select>
             </div>
 
             <div class="setting stack-col">

@@ -67,14 +67,15 @@ export interface Rule {
   boost: number;
   tested: number;
 }
+/** A routine: the apps you usually open one after another, in order (two or more). */
 export interface Habit {
   key: string;
-  a: string;
-  b: string;
-  nameA: string;
-  nameB: string;
+  apps: { id: string; name: string }[];
+  /** How often the weakest step of the chain was seen. */
   count: number;
+  /** How many times the first app was used. */
   total: number;
+  /** Share of the time the weakest step followed (the whole chain is only as strong as this). */
   pct: number;
 }
 export interface Reason {
@@ -440,17 +441,68 @@ export class WorkspaceEngineService {
     return { pairs, totals };
   });
 
+  /**
+   * Routines of two to five apps. Every strong step (B follows A within five minutes, seen at
+   * least three times and in at least 30% of A's sessions) is extended forward through the
+   * strongest step out of the app it ends on, so "VS Code, then Terminal, then Chrome" shows
+   * up as one routine and not as separate pairs. A routine inside a longer one is dropped.
+   */
   habits = computed<Habit[]>(() => {
     const { pairs, totals } = this.transitions();
     const names = this.nameById();
-    const out: Habit[] = [];
+    const MAX_CHAIN = 5;
+
+    interface Edge { to: string; count: number; pct: number }
+    const out = new Map<string, Edge[]>();
     for (const [key, count] of pairs) {
       const [a, b] = key.split(SEP);
       const total = totals.get(a) ?? 0;
       const pct = total ? Math.round((100 * count) / total) : 0;
-      if (count >= 3 && pct >= 30) out.push({ key, a, b, nameA: names.get(a) ?? a, nameB: names.get(b) ?? b, count, total, pct });
+      if (count >= 3 && pct >= 30) {
+        const list = out.get(a) ?? [];
+        list.push({ to: b, count, pct });
+        out.set(a, list);
+      }
     }
-    return out.sort((x, y) => y.pct * Math.log(y.count + 1) - x.pct * Math.log(x.count + 1)).slice(0, 6);
+    for (const list of out.values()) list.sort((x, y) => y.count - x.count);
+
+    const chains: Habit[] = [];
+    for (const [first, list] of out) {
+      for (const start of list) {
+        const ids = [first, start.to];
+        let count = start.count;
+        let pct = start.pct;
+        while (ids.length < MAX_CHAIN) {
+          const next = (out.get(ids[ids.length - 1]) ?? []).find((e) => !ids.includes(e.to));
+          if (!next) break;
+          ids.push(next.to);
+          count = Math.min(count, next.count);
+          pct = Math.min(pct, next.pct);
+        }
+        chains.push({
+          key: ids.join(SEP),
+          apps: ids.map((id) => ({ id, name: names.get(id) ?? id })),
+          count,
+          total: totals.get(first) ?? 0,
+          pct,
+        });
+      }
+    }
+
+    // keep the longest version of each routine
+    const keys = chains.map((c) => SEP + c.key + SEP);
+    const kept = chains.filter((c, i) => !keys.some((k, j) => j !== i && k.length > keys[i].length && k.includes(keys[i])));
+    // the same apps in a loop (A, B, C and B, C, A) are one routine: keep its strongest order
+    const strength = (c: Habit) => c.pct * Math.log(c.count + 1);
+    const bySet = new Map<string, Habit>();
+    for (const c of kept) {
+      const setKey = c.apps.map((a) => a.id).sort().join(SEP);
+      const have = bySet.get(setKey);
+      if (!have || strength(c) > strength(have)) bySet.set(setKey, c);
+    }
+    return [...bySet.values()]
+      .sort((x, y) => y.pct * Math.log(y.count + 1) * (1 + 0.15 * (y.apps.length - 2)) - x.pct * Math.log(x.count + 1) * (1 + 0.15 * (x.apps.length - 2)))
+      .slice(0, 6);
   });
 
   heatRows = computed<HeatCell[][]>(() => {
@@ -895,11 +947,14 @@ export class WorkspaceEngineService {
   }
 
   isConverted(h: Habit): boolean {
-    return this.workspaces().some((w) => w.appIds.includes(h.a) && w.appIds.includes(h.b));
+    return this.workspaces().some((w) => h.apps.every((a) => w.appIds.includes(a.id)));
   }
   convertHabit(h: Habit): void {
     if (this.isConverted(h)) return;
-    this.addWorkspace({ name: `${h.nameA} + ${h.nameB}`, appIds: [h.a, h.b], layout: "split" });
+    const names = h.apps.map((a) => a.name);
+    const name = names.length > 3 ? `${names.slice(0, 3).join(" + ")} +${names.length - 3}` : names.join(" + ");
+    const layout: Layout = names.length === 2 ? "split" : names.length === 3 ? "tri" : "main-side";
+    this.addWorkspace({ name, appIds: h.apps.map((a) => a.id), layout });
     this.notify("Added to Workspaces");
   }
 

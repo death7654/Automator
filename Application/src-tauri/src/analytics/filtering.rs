@@ -26,6 +26,7 @@ pub const DEFAULT_NOISE_EXECUTABLES: &[&str] = &[
     "searchapp.exe",
     "startmenuexperiencehost.exe",
     "shellexperiencehost.exe",
+    "shellhost.exe",
     "textinputhost.exe",
 ];
 

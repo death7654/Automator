@@ -62,6 +62,7 @@ export class AppComponent implements OnInit, OnDestroy {
     { hour: 20, time: "20:00", label: "Evening" },
   ];
   readonly hotDayOptions = [3, 7, 14, 30, 60];
+  readonly suggestionAppOptions = [1, 2, 3, 4, 5, 6, 8];
   readonly boosts = [10, 15, 25, 40];
 
   /** True only inside the Tauri shell (false under plain `ng serve` in a browser). */
@@ -434,6 +435,9 @@ export class AppComponent implements OnInit, OnDestroy {
   topicWidth(minutes: number, all: Topic[]): number {
     const max = Math.max(1, ...all.map((t) => t.minutes));
     return Math.max(3, Math.round((minutes / max) * 100));
+  }
+  onSuggestionApps(e: Event): void {
+    void this.privacy.setSuggestionApps(+(e.target as HTMLSelectElement).value);
   }
   onHotDays(e: Event): void {
     void this.privacy.setHotDays(+(e.target as HTMLSelectElement).value);

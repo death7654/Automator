@@ -98,7 +98,12 @@ pub async fn execute_relay(
         Tier::ConfirmEachTime => {
             let program = wanted_program.to_string();
             let button = tauri::async_runtime::spawn_blocking(move || {
-                create_notification("Open this app?", &program)
+                create_notification(
+                    "confirm",
+                    "Open this app?",
+                    &program,
+                    std::time::Duration::from_secs(60),
+                )
                     .and_then(|response| response.button_id)
             })
             .await

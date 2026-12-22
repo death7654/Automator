@@ -10,9 +10,19 @@ use win32_notif::{
     notifier::ToastsNotifier,
 };
 
-pub fn create_notification(text: &str, body: &str) -> Option<ToastActivatedArgs> {
+const APP_ID: &str = "com.robin.automator";
+const GROUP: &str = "readme";
+
+/// Shows a Yes/No notification and waits up to `wait` for a button. It stays in the
+/// notification centre, with working buttons, for that long and is then removed.
+pub fn create_notification(
+    tag: &str,
+    text: &str,
+    body: &str,
+    wait: Duration,
+) -> Option<ToastActivatedArgs> {
     let (tx, rx) = mpsc::channel();
-    let notifier = ToastsNotifier::new(Some("com.robin.automator")).ok()?;
+    let notifier = ToastsNotifier::new(Some(APP_ID)).ok()?;
 
     let notif = NotificationBuilder::new()
         .visual(
@@ -26,6 +36,7 @@ pub fn create_notification(text: &str, body: &str) -> Option<ToastActivatedArgs>
                 .with_style(HintStyle::Body),
         )
         .value("desc", body)
+        .with_expiry(wait)
         .action(ActionButton::create("Yes"))
         .action(ActionButton::create("No"))
         .on_activated(NotificationActivatedEventHandler::new(move |_notif, data| {
@@ -34,13 +45,20 @@ pub fn create_notification(text: &str, body: &str) -> Option<ToastActivatedArgs>
             }
             Ok(())
         }))
-        .build(0, &notifier, "01", "readme")
+        .build(0, &notifier, tag, GROUP)
         .ok()?;
 
     notif.show().ok()?;
 
-    // Blocks until the user clicks an action/toast, or times out if dismissed/ignored.
-    rx.recv_timeout(Duration::from_secs(60)).ok()
+    // `notif` must stay alive while we wait, or clicks in the notification centre are lost.
+    let answer = rx.recv_timeout(wait).ok();
+    if answer.is_none() {
+        // nothing is listening after this, so don't leave dead buttons behind
+        if let Ok(history) = notifier.manager() {
+            let _ = history.remove_notification(tag, GROUP, APP_ID);
+        }
+    }
+    answer
 }
 
 /// A plain notification with no buttons that does not wait for a reply.

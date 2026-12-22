@@ -270,6 +270,13 @@ fn set_launch_roots(list: Vec<String>) -> Result<settings::Settings, String> {
 }
 
 #[tauri::command]
+fn set_suggestion_apps(count: u32) -> Result<settings::Settings, String> {
+    let next = settings::update(|s| s.suggestion_max_apps = count)?;
+    audit::log("settings", &format!("suggestions may offer up to {} apps", next.suggestion_max_apps), "ok");
+    Ok(next)
+}
+
+#[tauri::command]
 fn set_suggestions(enabled: bool) -> Result<settings::Settings, String> {
     let next = settings::update(|s| s.suggestions_enabled = enabled)?;
     audit::log("settings", &format!("suggestions enabled: {enabled}"), "ok");
@@ -845,6 +852,7 @@ pub fn run() {
             set_excluded,
             set_launch_roots,
             set_suggestions,
+            set_suggestion_apps,
             delete_all_data,
             verify_integrity,
             rebaseline_integrity,

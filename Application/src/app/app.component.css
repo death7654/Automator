@@ -767,3 +767,8 @@ select.input:hover { background-color: rgba(var(--fg-rgb), 0.08); }
 @media (max-width: 640px) {
   .switch-label { display: none; }
 }
+
+
+/* ---------- routines of any length ---------- */
+.habit-icons { flex-wrap: wrap; row-gap: 8px; }
+.habit-sep { color: var(--muted, #8e8e93); font-size: 1.1rem; line-height: 1; }

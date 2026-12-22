@@ -121,13 +121,33 @@ export class BlueprintComponent {
   layout = input<string>("main-side");
   names = input<string[]>([]);
   compact = input(false);
+  /** Up to eight panes. Each layout shares the screen between however many apps there are. */
   panes = computed<Pane[]>(() => {
-    const n = Math.max(1, Math.min(this.names().length, 3));
-    const full: Pane = { x: 0, y: 0, w: 100, h: 100 };
-    const l = this.layout();
-    if (n === 1 || l === "full") return [full];
-    if (l === "split") return n === 2 ? [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 100 }] : [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 50 }, { x: 50, y: 50, w: 50, h: 50 }];
-    if (l === "tri") return n === 2 ? [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 100 }] : [{ x: 0, y: 0, w: 50, h: 100 }, { x: 50, y: 0, w: 50, h: 50 }, { x: 50, y: 50, w: 50, h: 50 }];
-    return n === 2 ? [{ x: 0, y: 0, w: 65, h: 100 }, { x: 65, y: 0, w: 35, h: 100 }] : [{ x: 0, y: 0, w: 65, h: 100 }, { x: 65, y: 0, w: 35, h: 50 }, { x: 65, y: 50, w: 35, h: 50 }];
+    const n = Math.max(1, Math.min(this.names().length, 8));
+    const layout = this.layout();
+    if (n === 1 || layout === "full") return [{ x: 0, y: 0, w: 100, h: 100 }];
+
+    /** `count` panes stacked in a column that starts at x and is w wide. */
+    const column = (x: number, w: number, count: number): Pane[] =>
+      Array.from({ length: count }, (_, i) => ({ x, y: (100 / count) * i, w, h: 100 / count }));
+    /** Spreads `total` panes over `cols` columns, giving the extra ones to the right-hand columns. */
+    const grid = (x0: number, width: number, cols: number, total: number): Pane[] => {
+      const base = Math.floor(total / cols);
+      const extra = total % cols;
+      const out: Pane[] = [];
+      for (let c = 0; c < cols; c++) {
+        out.push(...column(x0 + (width / cols) * c, width / cols, base + (c >= cols - extra ? 1 : 0)));
+      }
+      return out;
+    };
+
+    if (layout === "split") return grid(0, 100, n <= 2 ? n : Math.ceil(Math.sqrt(n)), n);
+    if (layout === "tri") {
+      // one large pane on the left, everything else in a grid on the right
+      const rest = n - 1;
+      return [{ x: 0, y: 0, w: 50, h: 100 }, ...grid(50, 50, rest <= 3 ? 1 : 2, rest)];
+    }
+    // main + sidebar: one main pane and a stack down the right
+    return [{ x: 0, y: 0, w: 65, h: 100 }, ...column(65, 35, n - 1)];
   });
 }
