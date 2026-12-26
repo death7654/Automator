@@ -282,6 +282,9 @@
               }
             }
           }
+          @if (!engine.demo()) {
+            <app-context-suggest />
+          }
         }
         @case ("patterns") {
           <h1 class="page-title">Behavior patterns</h1>
@@ -725,8 +728,14 @@
           <h1 class="page-title">Activity</h1>
           <p class="lead">Where your focus went today, and how the week is shaping up.</p>
 
-          <div class="two-col">
-            <section class="panel" aria-labelledby="act-today">
+          <div class="ctxbar" role="group" aria-label="Activity sections">
+            <button type="button" class="seg" [class.on]="activityTab() === 'today'" [attr.aria-pressed]="activityTab() === 'today'" (click)="activityTab.set('today')">Today</button>
+            <button type="button" class="seg" [class.on]="activityTab() === 'sessions'" [attr.aria-pressed]="activityTab() === 'sessions'" (click)="activityTab.set('sessions')">Sessions</button>
+            <button type="button" class="seg" [class.on]="activityTab() === 'week'" [attr.aria-pressed]="activityTab() === 'week'" (click)="activityTab.set('week')">This week</button>
+          </div>
+
+          @if (activityTab() === 'today') {
+            <section class="act-panel panel" aria-labelledby="act-today">
               <header class="stat-head">
                 <h2 class="eyebrow" id="act-today">Today</h2>
                 @if (engine.today().length > 0) {
@@ -758,23 +767,27 @@
                 }
               </div>
             </section>
-
-            <section class="panel" aria-labelledby="act-sessions">
-              <header class="stat-head">
-                <h2 class="eyebrow" id="act-sessions">Sessions</h2>
-                <p class="stat"><span class="stat-cap">Most recent first, grouped by day</span></p>
-              </header>
-              <div class="panel-scroll">
-                @if (engine.sessionGroups().length === 0) {
-                  <p class="empty-note">Sessions appear after you switch away from an app.</p>
-                }
-                @for (g of engine.sessionGroups(); track g.label) {
-                  <h3 class="group">{{ g.label }}</h3>
+          }
+          @if (activityTab() === 'sessions') {
+            <section class="act-panel panel day-panel" aria-labelledby="act-sessions">
+              <h2 class="group-title sr-only" id="act-sessions">Sessions</h2>
+              @if (shownDay(); as g) {
+                <div class="day-bar">
+                  <button type="button" class="ghost sm" [disabled]="dayIndex() >= dayKeys().length - 1" (click)="stepDay(1)">Older</button>
+                  <select class="input" aria-label="Day" (change)="sessionDay.set(val($event))">
+                    @for (d of dayKeys(); track d) {
+                      <option [value]="d" [selected]="d === g.key">{{ dayName(d) }}</option>
+                    }
+                  </select>
+                  <button type="button" class="ghost sm" [disabled]="dayIndex() === 0" (click)="stepDay(-1)">Newer</button>
+                  <span class="dim small">{{ g.items.length ? g.items.length + (g.items.length === 1 ? " session" : " sessions") : "Loading…" }}</span>
+                </div>
+                <div class="panel-scroll">
                   <ul class="sessions">
                     @for (s of g.items; track s.id) {
                       <li>
                         <span class="s-time">{{ fmtTime(s.start) }}</span>
-                        <app-glyph [name]="s.name" [size]="30" />
+                        <app-glyph [name]="s.name" [size]="28" />
                         <span class="s-main">
                           <span class="s-name" [title]="s.name">{{ s.name }}</span>
                           @if (s.title) {
@@ -785,12 +798,14 @@
                       </li>
                     }
                   </ul>
-                }
-              </div>
+                </div>
+              } @else {
+                <p class="empty-note">Sessions appear after you switch away from an app.</p>
+              }
             </section>
-          </div>
-
-          <section class="panel week-panel" aria-label="This week">
+          }
+          @if (activityTab() === 'week') {
+            <section class="act-panel panel week-panel" aria-label="This week">
             @if (engine.sessions().length === 0) {
               <h2 class="eyebrow">This week</h2>
               <p class="empty-note flush">The weekly summary appears once some activity has been recorded.</p>
@@ -836,6 +851,8 @@
               </div>
             }
           </section>
+          }
+
         }
         @case ("forensics") {
           <div class="page-head">
@@ -1128,6 +1145,7 @@
 <app-security />
 }
 @if (settingsTab() === 'data') {
+            <h2 class="group-title">Health</h2>
             <div class="setting stack-col">
               <div>
                 <p class="setting-name">Data health</p>
@@ -1157,9 +1175,10 @@
                   </details>
                 }
               } @else {
-                <p class="dim small">Loading…</p>
+                <p class="dim small">{{ engine.demo() ? "Not available while sample data is on." : "Loading…" }}</p>
               }
             </div>
+            <h2 class="group-title">Storage</h2>
             <div class="setting">
               <div>
                 <p class="setting-name">Keep records for</p>
@@ -1201,19 +1220,24 @@
                 <button type="button" class="ghost sm" [disabled]="privacy.busy() === 'compact'" (click)="privacy.compactNow()">{{ privacy.busy() === "compact" ? "Archiving…" : "Archive now" }}</button>
               </div>
             </div>
+            <h2 class="group-title">Analysis</h2>
+            <div class="setting">
+              <div>
+                <p class="setting-name">Pattern analysis</p>
+                <p class="dim small">Uses FP-Growth association rules: minimum support 5% (at least 3 sessions), confidence 50%, lift above 1. Runs every hour on its own. Last run: {{ updatedLabel(engine.insights()?.computed_at ?? null) }}.</p>
+              </div>
+              <button type="button" class="ghost sm" [disabled]="engine.analysing()" (click)="engine.reanalyse()">{{ engine.analysing() ? "Running…" : "Run again" }}</button>
+            </div>
+            @if (!engine.demo()) {
+              <app-context-suggest [accuracyOnly]="true" />
+            }
+            <h2 class="group-title">Your data</h2>
             <div class="setting">
               <div>
                 <p class="setting-name">Export data</p>
                 <p class="dim small">Copies your records to a new folder, so you can open them without touching the live files.</p>
               </div>
               <button type="button" class="ghost sm" [disabled]="engine.exporting()" (click)="engine.exportData()">{{ engine.exporting() ? "Exporting…" : "Export" }}</button>
-            </div>
-            <div class="setting">
-              <div>
-                <p class="setting-name">Refresh analysis</p>
-                <p class="dim small">Patterns, persona and predictions refresh every hour on their own. Last updated: {{ updatedLabel(engine.insights()?.computed_at ?? null) }}.</p>
-              </div>
-              <button type="button" class="ghost sm" [disabled]="engine.analysing()" (click)="engine.reanalyse()">{{ engine.analysing() ? "Analysing…" : "Refresh now" }}</button>
             </div>
             <div class="setting stack-col danger-zone">
               <div>

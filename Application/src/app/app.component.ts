@@ -1,5 +1,6 @@
+import { ContextSuggestComponent } from "./context.component";
 import { SecurityComponent } from "./security.component";
-import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, inject, signal, viewChild } from "@angular/core";
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, effect, inject, signal, viewChild } from "@angular/core";
 import {
   CATEGORY_COLORS,
   Category,
@@ -14,6 +15,7 @@ import {
   fmtHour,
   fmtTime,
 } from "./engine.service";
+import type { Session } from "./engine.service";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -31,7 +33,7 @@ interface PaletteItem {
 
 @Component({
   selector: "app-root",
-  imports: [SecurityComponent, AppIconComponent, AppGlyphComponent, BlueprintComponent],
+  imports: [ContextSuggestComponent, SecurityComponent, AppIconComponent, AppGlyphComponent, BlueprintComponent],
   templateUrl: "./app.component.html",
   styleUrl: "./app.component.css",
 })
@@ -76,6 +78,56 @@ export class AppComponent implements OnInit, OnDestroy {
   settingsTab = signal<"general" | "privacy" | "security" | "data">("general");
   patternsTab = signal<"overview" | "routines" | "topics" | "accuracy">("overview");
   forensicsTab = signal<"integrity" | "unusual" | "timeline" | "audit">("integrity");
+  activityTab = signal<"today" | "sessions" | "week">("today");
+  sessionDay = signal("");
+  private storedDays = signal<string[]>([]);
+  private storedRows = signal<{ day: string; items: Session[] }>({ day: "", items: [] });
+  private static dayKey(ms: number): string {
+    const d = new Date(ms);
+    const two = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  }
+  dayKeys = computed(() =>
+    this.engine.demo()
+      ? [...new Set(this.engine.sessions().map((s) => AppComponent.dayKey(s.start)))].sort().reverse()
+      : this.storedDays(),
+  );
+  dayIndex = computed(() => Math.max(0, this.dayKeys().indexOf(this.sessionDay())));
+  shownDay = computed(() => {
+    const key = this.dayKeys()[this.dayIndex()];
+    if (!key) return undefined;
+    const items = this.engine.demo()
+      ? this.engine.sessions().filter((s) => AppComponent.dayKey(s.start) === key).sort((a, b) => b.start - a.start)
+      : this.storedRows().day === key ? this.storedRows().items : [];
+    return { key, items };
+  });
+  dayName(key: string): string {
+    if (key === AppComponent.dayKey(Date.now())) return "Today";
+    return new Date(key + "T00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  }
+  stepDay(by: number): void {
+    const key = this.dayKeys()[this.dayIndex() + by];
+    if (key) this.sessionDay.set(key);
+  }
+  private loadDay = effect(() => {
+    const open = this.engine.activeTab() === "activity" && this.activityTab() === "sessions";
+    const wanted = this.sessionDay();
+    this.engine.sessions(); // reload when new sessions arrive
+    if (!open || this.engine.demo()) return;
+    void this.fetchDay(wanted);
+  });
+  private async fetchDay(wanted: string): Promise<void> {
+    try {
+      const days = await this.engine.usageDays();
+      this.storedDays.set(days);
+      const day = days.includes(wanted) ? wanted : days[0];
+      if (!day) return;
+      const items = await this.engine.usageOnDay(day);
+      if (wanted === this.sessionDay()) this.storedRows.set({ day, items });
+    } catch {
+      /* backend not updated yet, or not running in the desktop app */
+    }
+  }
   workspacesTab = signal<"mine" | "suggested">("mine");
   suggestions = computed(() => (this.engine.insights()?.groups ?? []).filter((g) => !this.engine.isGroupConverted(g)));
   uuidInput = signal("");

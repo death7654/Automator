@@ -115,27 +115,53 @@ fn today_summary(db: State<'_, Db>) -> Vec<AppTotal> {
     out
 }
 
+fn usage_view(d: &AppDatabase, r: &database::AppRow) -> UsageView {
+    UsageView {
+        id: r.id,
+        app_id: r.app_id,
+        application_name: d
+            .apps
+            .get(&r.app_id)
+            .map(|a| a.application_name.clone())
+            .unwrap_or_else(|| "Unknown app".into()),
+        window_title: r.window_title.clone(),
+        started_at: r.started_at,
+        ended_at: r.ended_at,
+        duration_secs: r.duration_secs,
+    }
+}
+
 #[tauri::command]
 fn recent_usage(db: State<'_, Db>, limit: Option<usize>) -> Vec<UsageView> {
     let d = db.lock().unwrap();
-    d.app_usage
+    d.app_usage.iter().rev().take(limit.unwrap_or(30)).map(|r| usage_view(&d, r)).collect()
+}
+
+/// Every local day with recorded sessions (archived ones included), newest first.
+#[tauri::command]
+fn usage_days(db: State<'_, Db>) -> Vec<String> {
+    let d = db.lock().unwrap_or_else(|e| e.into_inner());
+    let days: std::collections::BTreeSet<chrono::NaiveDate> = d
+        .app_usage
         .iter()
-        .rev()
-        .take(limit.unwrap_or(30))
-        .map(|r| UsageView {
-            id: r.id,
-            app_id: r.app_id,
-            application_name: d
-                .apps
-                .get(&r.app_id)
-                .map(|a| a.application_name.clone())
-                .unwrap_or_else(|| "Unknown app".into()),
-            window_title: r.window_title.clone(),
-            started_at: r.started_at,
-            ended_at: r.ended_at,
-            duration_secs: r.duration_secs,
-        })
-        .collect()
+        .map(|r| r.started_at.with_timezone(&Local).date_naive())
+        .collect();
+    days.into_iter().rev().map(|day| day.to_string()).collect()
+}
+
+/// The sessions that started on one local day ("YYYY-MM-DD"), newest first.
+#[tauri::command]
+fn usage_on_day(db: State<'_, Db>, day: String) -> Result<Vec<UsageView>, String> {
+    let day: chrono::NaiveDate = day.parse().map_err(|_| "Invalid date".to_string())?;
+    let d = db.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out: Vec<UsageView> = d
+        .app_usage
+        .iter()
+        .filter(|r| r.started_at.with_timezone(&Local).date_naive() == day)
+        .map(|r| usage_view(&d, r))
+        .collect();
+    out.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    Ok(out)
 }
 
 #[tauri::command]
@@ -308,6 +334,16 @@ fn clean_database(db: State<'_, Db>, include_exports: bool, apply: bool) -> main
         audit::log("cleanup", &format!("{} items removed", done.items.len()), "ok");
     }
     done
+}
+
+#[tauri::command]
+async fn context_suggest(db: State<'_, Db>) -> Result<intelligence::context::Report, String> {
+    let (rows, apps) = {
+        let d = db.lock().unwrap_or_else(|e| e.into_inner());
+        (d.app_usage.clone(), d.apps.clone())
+    };
+    let untracked = settings::get().untracked_exes;
+    Ok(intelligence::context::suggest(&rows, &apps, &untracked, Local::now().naive_local()))
 }
 
 #[tauri::command]
@@ -897,6 +933,8 @@ pub fn run() {
             status,
             today_summary,
             recent_usage,
+            usage_days,
+            usage_on_day,
             set_paused,
             get_autostart,
             set_autostart,
@@ -937,7 +975,8 @@ pub fn run() {
             set_encryption,
             set_key_password,
             prepare_hardware_change,
-            clean_database
+            clean_database,
+            context_suggest
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

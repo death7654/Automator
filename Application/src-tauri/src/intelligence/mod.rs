@@ -1,3 +1,4 @@
+pub mod context;
 pub mod evaluation;
 pub mod insights;
 pub mod nlp;

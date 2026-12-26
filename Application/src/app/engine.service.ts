@@ -730,22 +730,32 @@ export class WorkspaceEngineService {
     }
   }
 
+  private toSessions(raw: UsageRaw[]) {
+    const idByName = new Map(this.realApps().map((a) => [a.name, a.app_id]));
+    return raw.map((r) => ({
+      id: r.id,
+      app_id: r.app_id ?? idByName.get(r.application_name) ?? "name:" + r.application_name,
+      name: r.application_name,
+      title: r.window_title,
+      start: Date.parse(r.started_at),
+      end: Date.parse(r.ended_at),
+      dur: r.duration_secs,
+    }));
+  }
+
+  usageDays(): Promise<string[]> {
+    return invoke<string[]>("usage_days");
+  }
+
+  async usageOnDay(day: string) {
+    return this.toSessions(await invoke<UsageRaw[]>("usage_on_day", { day }));
+  }
+
   async refreshSessions(): Promise<void> {
     if (this.demo()) return;
     try {
       const raw = await invoke<UsageRaw[]>("recent_usage", { limit: 5000 });
-      const idByName = new Map(this.realApps().map((a) => [a.name, a.app_id]));
-      this.realSessions.set(
-        raw.map((r) => ({
-          id: r.id,
-          app_id: r.app_id ?? idByName.get(r.application_name) ?? "name:" + r.application_name,
-          name: r.application_name,
-          title: r.window_title,
-          start: Date.parse(r.started_at),
-          end: Date.parse(r.ended_at),
-          dur: r.duration_secs,
-        })),
-      );
+      this.realSessions.set(this.toSessions(raw));
     } catch {
       this.offline.set(true);
     }

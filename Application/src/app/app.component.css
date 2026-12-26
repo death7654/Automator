@@ -846,3 +846,22 @@ select.input:hover { background-color: rgba(var(--fg-rgb), 0.08); }
   .side { width: 238px; padding: 24px 12px 18px; }
   .nav-item { padding: 10px 14px; }
 }
+
+/* ============================== data settings, activity tabs ============================== */
+.settings app-context-suggest { display: block; background: transparent; font-size: inherit; border-bottom: 1px solid var(--line); }
+.settings app-context-suggest > .setting { border-bottom: 0; }
+.settings .health { display: flex; flex-wrap: wrap; }
+.settings .health > div { flex: 1 1 30%; min-width: 150px; }
+.settings .health dt { white-space: normal; }
+.group-title { margin: 0; padding: 26px 0 0; color: var(--accent-ink); font-size: 0.9rem; font-weight: 600; }
+.group-title:first-child { padding-top: 16px; }
+.act-panel .stat-head .eyebrow, .act-panel .week > div:first-child > .eyebrow { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.act-panel .panel-scroll { max-height: clamp(280px, calc(100vh - 360px), 720px); }
+
+/* ============================== one day of sessions ============================== */
+.act-panel.day-panel { max-width: 820px; margin-left: max(0px, calc((100% - 1240px) / 2)); margin-right: auto; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.day-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.day-bar > span { margin-left: auto; }
+.day-panel .sessions li { padding: 8px 0; }
+.day-panel .sessions li:last-child { border-bottom: 0; }
