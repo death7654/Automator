@@ -1,4 +1,6 @@
 pub mod appname;
+pub mod websites;
+pub mod site_suggestions;
 pub mod execution;
 pub mod icons;
 pub mod idle;

@@ -164,6 +164,18 @@ fn usage_on_day(db: State<'_, Db>, day: String) -> Result<Vec<UsageView>, String
     Ok(out)
 }
 
+/// Opens a website in the default browser. Only plain web addresses are accepted.
+#[tauri::command]
+fn open_website(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let lower = url.to_ascii_lowercase();
+    let web = lower.starts_with("https://") || lower.starts_with("http://");
+    if !web || url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Only http and https addresses can be opened".to_string());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn list_apps(db: State<'_, Db>) -> Vec<AppInfo> {
     db.lock().unwrap().apps.values().cloned().collect()
@@ -831,7 +843,7 @@ fn start_tray_tooltip(app: AppHandle, tray: TrayIcon) {
                 let _ = tray.set_tooltip(Some(text.as_str()));
                 last = text;
             }
-            std::thread::sleep(std::time::Duration::from_secs(30));
+            std::thread::sleep(std::time::Duration::from_secs(60));
         }
     });
 }
@@ -924,6 +936,7 @@ pub fn run() {
                 notification::show_info("PersonaTrace is locked", "Open it and unlock to resume tracking.");
             }
             suggestions::start(app.handle().clone());
+            system::site_suggestions::start(app.handle().clone());
             icons::start(app.handle().clone());
             maintenance::start_backup_thread(backup_db);
             monitor::start(monitor_db, device_id, monitor_paused, last_rewrite);
@@ -935,6 +948,7 @@ pub fn run() {
             recent_usage,
             usage_days,
             usage_on_day,
+            open_website,
             set_paused,
             get_autostart,
             set_autostart,
@@ -976,7 +990,8 @@ pub fn run() {
             set_key_password,
             prepare_hardware_change,
             clean_database,
-            context_suggest
+            context_suggest,
+            system::websites::website_usage
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

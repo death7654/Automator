@@ -13,6 +13,7 @@ use crate::storage::settings;
 use crate::system::execution::execute_relay;
 use crate::system::idle::session_locked;
 use crate::system::notification::create_notification;
+use crate::system::websites;
 use chrono::{Local, Timelike};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +66,7 @@ pub fn start(app: AppHandle) {
         let quiet_until = Arc::new(Mutex::new(Instant::now()));
 
         loop {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_secs(5));
 
             let locked = session_locked();
             if was_locked && !locked {
@@ -74,6 +75,7 @@ pub fn start(app: AppHandle) {
             was_locked = locked;
 
             let Some((since, reason)) = pending else { continue };
+            // sign-in and unlock wait a minute
             if locked || since.elapsed() < LOGIN_DELAY {
                 continue;
             }
@@ -105,16 +107,19 @@ pub fn start(app: AppHandle) {
                 insights::current_context_now(&d)
             };
             // ask for a few more than needed: some may be skipped below
-            let max_apps = cfg.suggestion_max_apps.clamp(1, 8) as usize;
-            let recs = insights_state.recommend(context, Local::now().hour() as usize, max_apps + 4);
-            if !recs.ready || recs.items.is_empty() {
+            if !websites::enough_data(&db.lock().unwrap_or_else(|e| e.into_inner())) {
                 continue;
             }
+            let max_apps = cfg.suggestion_max_apps.clamp(1, 8) as usize;
+            let recs = insights_state.recommend(context, Local::now().hour() as usize, max_apps + 4);
             let best = recs.items.iter().map(|r| r.score).fold(0.0_f64, f64::max);
             let picks: Vec<(Uuid, String)> = {
                 let d = db.lock().unwrap_or_else(|e| e.into_inner());
                 recs.items
                     .iter()
+                    .filter(|_| recs.ready)
+                    // never offer the app that is already in front
+                    .filter(|r| d.current.as_ref().map_or(true, |c| c.app_id != r.app.app_id))
                     .filter(|r| r.score > 0.0 && r.score >= best * MIN_SHARE_OF_BEST)
                     // a notification may only offer apps that open without a further question
                     .filter(|r| {
@@ -135,7 +140,7 @@ pub fn start(app: AppHandle) {
             let title = format!("Open {}?", short_list(&names));
             let body = format!(
                 "{reason}: you often open {} around now. Nothing opens unless you click Yes.",
-                if names.len() == 1 { "this app".to_string() } else { full_list(&names) }
+                if names.len() == 1 { "this".to_string() } else { full_list(&names) }
             );
 
             let asked = Instant::now();

@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEMO_INSIGHTS } from "./demo-insights";
 import type { GroupView, Insights, Recommendations, RecommendationView, RuleView } from "./insights.types";
 
-export type Tab = "predictions" | "patterns" | "workspaces" | "rules" | "activity" | "forensics" | "settings";
+export type Tab = "predictions" | "patterns" | "workspaces" | "rules" | "activity" | "websites" | "forensics" | "settings";
 export type Layout = "main-side" | "split" | "tri" | "full";
 export type Category = "Engineering" | "Design" | "Comms" | "Personal" | "Web" | "Other";
 
@@ -54,6 +54,7 @@ export interface Workspace {
   id: string;
   name: string;
   appIds: string[];
+  urls?: string[];
   layout: Layout;
   threshold: number;
 }
@@ -899,7 +900,7 @@ export class WorkspaceEngineService {
   }
 
   async runWorkspace(ws: Workspace): Promise<void> {
-    if (this.launch().state === "running" || !ws.appIds.length) return;
+    if (this.launch().state === "running" || !(ws.appIds.length || ws.urls?.length)) return;
     const names = this.nameById();
     const steps: LaunchStep[] = ws.appIds.map((id) => ({ app: names.get(id), label: `Opening ${names.get(id) ?? "app"}`, status: "pending" }));
     const set = (progress: number) => this.launch.set({ state: "running", wsName: ws.name, steps: steps.map((s) => ({ ...s })), progress });
@@ -919,6 +920,16 @@ export class WorkspaceEngineService {
       }
       set(Math.round(((i + 1) / steps.length) * 100));
       await sleep(550);
+    }
+    for (const url of ws.urls ?? []) {
+      let status: LaunchStep["status"] = "done";
+      try {
+        if (!this.demo()) await invoke("open_website", { url });
+      } catch {
+        status = "error";
+      }
+      steps.push({ app: undefined, label: (status === "done" ? "Opened " : "Couldn't open ") + url, status });
+      set(100);
     }
     this.launch.set({ state: "done", wsName: ws.name, steps: steps.map((s) => ({ ...s })), progress: 100 });
   }

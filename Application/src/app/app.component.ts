@@ -1,3 +1,4 @@
+import { WebsitesStore } from "./websites.store";
 import { ContextSuggestComponent } from "./context.component";
 import { SecurityComponent } from "./security.component";
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, effect, inject, signal, viewChild } from "@angular/core";
@@ -78,6 +79,22 @@ export class AppComponent implements OnInit, OnDestroy {
   settingsTab = signal<"general" | "privacy" | "security" | "data">("general");
   patternsTab = signal<"overview" | "routines" | "topics" | "accuracy">("overview");
   forensicsTab = signal<"integrity" | "unusual" | "timeline" | "audit">("integrity");
+  web = new WebsitesStore();
+  /** Refreshes the website list only while its page is open. */
+  private pollWebsites = effect((onCleanup) => {
+    if (this.engine.activeTab() !== "websites" || this.engine.demo()) return;
+    const days = this.web.days();
+    // outside the effect, so signals read while loading aren't tracked
+    const first = setTimeout(() => void this.web.load(days));
+    const timer = setInterval(() => void this.web.load(days), 15000);
+    onCleanup(() => {
+      clearTimeout(first);
+      clearInterval(timer);
+    });
+  });
+  openSite(url: string): void {
+    void invoke("open_website", { url }).catch(() => this.web.failed.set(true));
+  }
   activityTab = signal<"today" | "sessions" | "week">("today");
   sessionDay = signal("");
   private storedDays = signal<string[]>([]);
@@ -128,6 +145,27 @@ export class AppComponent implements OnInit, OnDestroy {
       /* backend not updated yet, or not running in the desktop app */
     }
   }
+  /** Same bar as the backend: 200 sessions over at least 7 days. */
+  enoughData = computed(() => {
+    const s = this.engine.sessions();
+    return this.engine.demo() || (s.length >= 200 && new Set(s.map((x) => new Date(x.start).toDateString())).size >= 7);
+  });
+  newUrl = signal("");
+  withoutUrl(urls: string[] = [], url: string): string[] {
+    return urls.filter((u) => u !== url);
+  }
+  addUrl(wsId: string, urls: string[] = []): void {
+    let url = this.newUrl().trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+    try {
+      url = new URL(url).href;
+    } catch {
+      return;
+    }
+    if (!urls.includes(url)) this.engine.updateWorkspace(wsId, { urls: [...urls, url] });
+    this.newUrl.set("");
+  }
   workspacesTab = signal<"mine" | "suggested">("mine");
   suggestions = computed(() => (this.engine.insights()?.groups ?? []).filter((g) => !this.engine.isGroupConverted(g)));
   uuidInput = signal("");
@@ -139,13 +177,14 @@ export class AppComponent implements OnInit, OnDestroy {
   paletteIndex = signal(0);
   paletteInput = viewChild<ElementRef<HTMLInputElement>>("paletteInput");
 
-  nav = computed<{ tab: Tab; label: string; icon: string; badge: number | null }[]>(() => [
-    { tab: "predictions", label: "Live predictions", icon: "predictions", badge: this.engine.strongMatches() || null },
-    { tab: "patterns", label: "Behavior patterns", icon: "patterns", badge: null },
-    { tab: "workspaces", label: "Workspaces", icon: "workspaces", badge: this.engine.workspaces().length || null },
-    { tab: "rules", label: "Automation rules", icon: "rules", badge: this.engine.activeRules() || null },
-    { tab: "activity", label: "Activity", icon: "activity", badge: null },
-    { tab: "forensics", label: "Forensics", icon: "forensics", badge: this.privacy.verify()?.ok === false ? 1 : null },
+  nav = computed<{ tab: Tab; label: string; icon: string; badge: number | null; group: string }[]>(() => [
+    { tab: "predictions", label: "Live predictions", icon: "predictions", badge: this.engine.strongMatches() || null, group: "Automate" },
+    { tab: "workspaces", label: "Workspaces", icon: "workspaces", badge: this.engine.workspaces().length || null, group: "Automate" },
+    { tab: "rules", label: "Automation rules", icon: "rules", badge: this.engine.activeRules() || null, group: "Automate" },
+    { tab: "activity", label: "Activity", icon: "activity", badge: null, group: "Your usage" },
+    { tab: "websites", label: "Websites", icon: "websites", badge: null, group: "Your usage" },
+    { tab: "patterns", label: "Behavior patterns", icon: "patterns", badge: null, group: "Your usage" },
+    { tab: "forensics", label: "Forensics", icon: "forensics", badge: this.privacy.verify()?.ok === false ? 1 : null, group: "Security" },
   ]);
   tabTitle = computed(
     () =>
@@ -155,6 +194,7 @@ export class AppComponent implements OnInit, OnDestroy {
         workspaces: "Workspaces",
         rules: "Automation rules",
         activity: "Activity",
+        websites: "Websites",
         forensics: "Forensics",
         settings: "Settings",
       })[this.engine.activeTab()],

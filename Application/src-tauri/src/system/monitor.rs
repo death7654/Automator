@@ -23,7 +23,9 @@ pub fn start(
 ) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            // poll less often while the user is away (must stay under the 10 s gap limit in tick)
+            let wait = if idle_seconds() >= 60 { 3 } else { 1 };
+            std::thread::sleep(Duration::from_secs(wait));
 
             if paused.load(Ordering::Relaxed) {
                 // Close the open session so paused time is never recorded
@@ -64,7 +66,7 @@ pub fn start(
 
             let should_rewrite = {
                 let mut last = counter.lock().unwrap();
-                if last.elapsed() >= Duration::from_secs(10) {
+                if last.elapsed() >= Duration::from_secs(300) {
                     *last = Instant::now();
                     true
                 } else {
