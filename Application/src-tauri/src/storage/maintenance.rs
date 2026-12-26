@@ -131,6 +131,9 @@ fn prune_old_backups(root: &Path) {
 }
 
 fn run_backup_if_due(db: &Db) {
+    if !crate::storage::crypto::unlocked() {
+        return;
+    }
     let now = Utc::now();
     let stamp_path = Path::new(PATH).join(LAST_BACKUP_FILE);
 
@@ -169,6 +172,10 @@ fn run_backup_if_due(db: &Db) {
 pub fn start_backup_thread(db: Db) {
     std::thread::spawn(move || {
         loop {
+            if !crate::storage::crypto::unlocked() {
+                std::thread::sleep(Duration::from_secs(60));
+                continue;
+            }
             // retention: drop anything older than the limit the user chose
             if let Some(days) = settings::get().retention_days {
                 if let Ok(mut d) = db.lock() {
@@ -191,7 +198,10 @@ pub fn start_backup_thread(db: Db) {
 
 // ---------- export for analysis (so nobody opens the live file in Excel) ----------
 
-pub fn export_for_analysis(db: &Db) -> Result<PathBuf, String> {
+pub fn export_for_analysis(db: &Db, encrypted: bool) -> Result<PathBuf, String> {
+    if !crate::storage::crypto::unlocked() {
+        return Err("unlock first".into());
+    }
     let dest = Path::new(PATH)
         .join("exports")
         .join(format!("export_{}", Local::now().format("%Y-%m-%d_%H%M%S")));
@@ -200,7 +210,11 @@ pub fn export_for_analysis(db: &Db) -> Result<PathBuf, String> {
         copy_files(&dest, EXPORT_FILES)?;
         copy_warehouse(&dest)?;
         // one CSV with every session, archived ones included, for analysis outside the app
-        database::write_rows_csv(&dest.join("app_usage_full.csv"), &guard.app_usage)?;
+        database::write_rows_csv(&dest.join("app_usage_full.csv"), &guard.app_usage, encrypted)?;
+        crate::storage::crypto::convert(&dest, encrypted)?;
+        if encrypted {
+            copy_files(&dest, &["keystore.json"])?;
+        }
     }
     Ok(dest)
 }
@@ -230,4 +244,67 @@ pub fn delete_exports_and_backups() -> usize {
     }
     let _ = fs::remove_file(Path::new(PATH).join(LAST_BACKUP_FILE));
     removed
+}
+
+// ---------- clean up ----------
+
+#[derive(serde::Serialize, Default)]
+pub struct Cleanup {
+    pub items: Vec<String>,
+    pub bytes: u64,
+    pub failed: Vec<String>,
+}
+
+fn size_of(p: &Path) -> u64 {
+    if p.is_file() {
+        return fs::metadata(p).map_or(0, |m| m.len());
+    }
+    fs::read_dir(p).map_or(0, |d| d.flatten().map(|e| size_of(&e.path())).sum())
+}
+
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir).map_or(Vec::new(), |d| d.flatten().map(|e| e.path()).collect());
+    v.sort();
+    v
+}
+
+/// Removes only files known to be disposable: leftover temp files, the pre-prune copy, the
+/// error log, all backups but the newest and, if asked, exports. Anything else stays.
+/// With `apply` false nothing is deleted; the result lists what would be.
+pub fn clean_up(root: &Path, backups: &Path, include_exports: bool, apply: bool) -> Cleanup {
+    let mut doomed: Vec<PathBuf> = entries(root)
+        .into_iter()
+        .chain(entries(&root.join("warehouse")))
+        .filter(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            p.is_file() && (n.ends_with(".tmp") || n == "app_usage.csv.before-prune" || n == "errors.log")
+        })
+        .collect();
+
+    let mut old: Vec<PathBuf> = entries(backups)
+        .into_iter()
+        .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("backup_")))
+        .collect();
+    old.pop(); // names are timestamps, so the last one is the newest
+    doomed.extend(old);
+
+    if include_exports {
+        doomed.extend(entries(&root.join("exports")));
+    }
+
+    let mut out = Cleanup::default();
+    for p in doomed {
+        let size = size_of(&p);
+        let name = p.strip_prefix(root).unwrap_or(&p).display().to_string();
+        if apply {
+            let result = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+            if result.is_err() {
+                out.failed.push(name);
+                continue;
+            }
+        }
+        out.bytes += size;
+        out.items.push(name);
+    }
+    out
 }

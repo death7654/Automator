@@ -40,6 +40,12 @@ windows-sys = { version = "0.59", features = [
 ] }
 win32_notif = "0.16.0"
 
+# encryption at rest
+aes-gcm = "0.10"
+argon2 = "0.5"
+base64 = "0.22"
+winreg = "0.52"
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

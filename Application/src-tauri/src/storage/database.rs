@@ -177,16 +177,16 @@ fn append_title(at: DateTime<Utc>, app_id: Uuid, title: &str) {
 }
 
 /// Writes rows to a CSV file with the usual header (used for the full export).
-pub fn write_rows_csv(path: &Path, rows: &[AppRow]) -> Result<(), String> {
+pub fn write_rows_csv(path: &Path, rows: &[AppRow], encrypted: bool) -> Result<(), String> {
     let mut w = WriterBuilder::new()
         .has_headers(false)
-        .from_path(path)
-        .map_err(|e| e.to_string())?;
+        .from_writer(Vec::new());
     w.write_record(APP_USAGE_HEADERS).map_err(|e| e.to_string())?;
     for r in rows {
         w.serialize(r).map_err(|e| e.to_string())?;
     }
-    w.flush().map_err(|e| e.to_string())
+    let bytes = w.into_inner().map_err(|e| e.to_string())?;
+    crate::storage::crypto::write_as(path, &bytes, encrypted).map_err(|e| e.to_string())
 }
 
 /// Replaces the usage file with exactly these rows. Written to a temp file and renamed.
@@ -194,9 +194,7 @@ pub fn rewrite_usage_file(rows: &[AppRow]) -> Result<(), String> {
     let dir = Path::new(PATH);
     let tmp = dir.join("app_usage.csv.tmp");
     {
-        let mut w = WriterBuilder::new()
-            .has_headers(false)
-            .from_path(&tmp)
+        let mut w = crate::storage::crypto::writer(&tmp)
             .map_err(|e| e.to_string())?;
         w.write_record(APP_USAGE_HEADERS).map_err(|e| e.to_string())?;
         for r in rows {
@@ -209,7 +207,7 @@ pub fn rewrite_usage_file(rows: &[AppRow]) -> Result<(), String> {
 
 /// Reads the usage file from disk, skipping lines that cannot be parsed.
 pub fn read_usage_from_disk() -> Vec<AppRow> {
-    let Ok(mut rdr) = Reader::from_path(Path::new(PATH).join(APP_USAGE_CSV_FILE)) else {
+    let Ok(mut rdr) = crate::storage::crypto::csv_reader(&Path::new(PATH).join(APP_USAGE_CSV_FILE), false) else {
         return Vec::new();
     };
     rdr.deserialize::<AppRow>().filter_map(|r| r.ok()).collect()
@@ -219,9 +217,7 @@ fn rewrite_titles_file(rows: &[TitleRow]) -> Result<(), String> {
     let dir = Path::new(PATH);
     let tmp = dir.join("titles.csv.tmp");
     {
-        let mut w = WriterBuilder::new()
-            .has_headers(false)
-            .from_path(&tmp)
+        let mut w = crate::storage::crypto::writer(&tmp)
             .map_err(|e| e.to_string())?;
         w.write_record(TITLES_HEADERS).map_err(|e| e.to_string())?;
         for r in rows {
@@ -233,7 +229,7 @@ fn rewrite_titles_file(rows: &[TitleRow]) -> Result<(), String> {
 }
 
 pub fn read_titles_from_disk() -> Vec<TitleRow> {
-    let Ok(mut rdr) = Reader::from_path(Path::new(PATH).join(TITLES_CSV_FILE)) else {
+    let Ok(mut rdr) = crate::storage::crypto::csv_reader(&Path::new(PATH).join(TITLES_CSV_FILE), false) else {
         return Vec::new();
     };
     rdr.deserialize::<TitleRow>().filter_map(|r| r.ok()).collect()
@@ -247,14 +243,14 @@ fn append_csv<T: Serialize>(file: &str, row: &T) -> Result<(), Box<dyn Error>> {
     let f = OpenOptions::new()
         .append(true)
         .open(Path::new(PATH).join(file))?;
-    let mut w = WriterBuilder::new().has_headers(false).from_writer(f);
+    let mut w = WriterBuilder::new().has_headers(false).from_writer(crate::storage::crypto::Sealed::new(f));
     w.serialize(row)?;
     w.flush()?;
     Ok(())
 }
 
 fn create_with_header(path: &Path, headers: &[&str]) {
-    if let Ok(mut wtr) = Writer::from_path(path) {
+    if let Ok(mut wtr) = crate::storage::crypto::writer(&path) {
         let _ = wtr.write_record(headers);
         let _ = wtr.flush();
     }
@@ -282,8 +278,11 @@ impl AppDatabase {
         let mut database = Self::default();
         let directory = Path::new(PATH);
         let _ = fs::create_dir_all(directory);
+        if !crate::storage::crypto::unlocked() {
+            return database; // touch nothing until the key is available
+        }
 
-        match Reader::from_path(directory.join(APP_DATABASE)) {
+        match crate::storage::crypto::csv_reader(&directory.join(APP_DATABASE), false) {
             Ok(mut rdr) => {
                 for result in rdr.deserialize::<AppInfo>() {
                     match result {
@@ -314,7 +313,7 @@ impl AppDatabase {
         }
 
         let mut hot_rows: Vec<AppRow> = Vec::new();
-        match Reader::from_path(directory.join(APP_USAGE_CSV_FILE)) {
+        match crate::storage::crypto::csv_reader(&directory.join(APP_USAGE_CSV_FILE), false) {
             Ok(mut rdr) => {
                 for result in rdr.deserialize::<AppRow>() {
                     match result {
@@ -750,7 +749,7 @@ impl AppDatabase {
         let target = dir.join(APP_DATABASE);
 
         let result: Result<(), Box<dyn Error>> = (|| {
-            let mut w = WriterBuilder::new().has_headers(false).from_path(&tmp)?;
+            let mut w = crate::storage::crypto::writer(&tmp)?;
             w.write_record(APP_HEADERS)?;
             for a in self.apps.values() {
                 w.serialize(a)?;

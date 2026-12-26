@@ -49,27 +49,22 @@
     <aside class="side">
       <div class="brand">
         <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
-          <defs>
-            <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#3a3a3c" />
-              <stop offset="1" stop-color="#1d1d1f" />
-            </linearGradient>
-          </defs>
-          <rect width="32" height="32" rx="9" fill="url(#brandGrad)" />
-          <path d="M5 17h4l3-8 4 14 3-9 2 3h6" fill="none" stroke="#cbb48a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          <rect width="32" height="32" rx="7.5" fill="#252527" />
+          <path d="M10 26V7h7.5a7 7 0 0 1 0 14H15" fill="none" stroke="#cbb48a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M15.2 10.8v6.4l5.2-3.2z" fill="#cbb48a" stroke="#cbb48a" stroke-width="1" stroke-linejoin="round" />
         </svg>
         <div class="brand-text">
           <span class="wordmark">PersonaTrace</span>
           <span class="engine" [class.off]="engine.status().paused">
             <span class="live-dot"></span>
-            {{ engine.status().paused ? "Engine: paused" : engine.sessions().length < 20 ? "Engine: learning" : "Engine: active" }}
+            {{ engine.status().paused ? "Paused" : engine.sessions().length < 20 ? "Learning your habits" : "Recording" }}
           </span>
         </div>
       </div>
 
       <nav class="nav" aria-label="Views">
         @for (n of nav(); track n.tab) {
-          <button type="button" class="nav-item" [class.on]="engine.activeTab() === n.tab" [attr.aria-current]="engine.activeTab() === n.tab ? 'page' : null" (click)="engine.go(n.tab)">
+          <button type="button" class="nav-item" [title]="n.label" [class.on]="engine.activeTab() === n.tab" [attr.aria-current]="engine.activeTab() === n.tab ? 'page' : null" (click)="engine.go(n.tab)">
             <app-icon [name]="n.icon" [size]="19" />
             <span class="nav-label">{{ n.label }}</span>
             @if (n.badge) {
@@ -80,7 +75,7 @@
       </nav>
 
       <div class="side-bottom">
-        <button type="button" class="nav-item" [class.on]="engine.activeTab() === 'settings'" (click)="engine.go('settings')">
+        <button type="button" class="nav-item" title="Settings" [class.on]="engine.activeTab() === 'settings'" (click)="engine.go('settings')">
           <app-icon name="settings" [size]="16" />
           <span class="nav-label">Settings</span>
         </button>
@@ -299,6 +294,13 @@
               }
             </section>
           } @else {
+          <div class="ctxbar" role="group" aria-label="Pattern sections">
+            <button type="button" class="seg" [class.on]="patternsTab() === 'overview'" [attr.aria-pressed]="patternsTab() === 'overview'" (click)="patternsTab.set('overview')">Overview</button>
+            <button type="button" class="seg" [class.on]="patternsTab() === 'routines'" [attr.aria-pressed]="patternsTab() === 'routines'" (click)="patternsTab.set('routines')">Routines</button>
+            <button type="button" class="seg" [class.on]="patternsTab() === 'topics'" [attr.aria-pressed]="patternsTab() === 'topics'" (click)="patternsTab.set('topics')">Topics</button>
+            <button type="button" class="seg" [class.on]="patternsTab() === 'accuracy'" [attr.aria-pressed]="patternsTab() === 'accuracy'" (click)="patternsTab.set('accuracy')">Accuracy</button>
+          </div>
+@if (patternsTab() === 'overview') {
             @if (engine.insights(); as ins) {
               @if (ins.persona; as p) {
                 <section class="panel persona">
@@ -382,6 +384,8 @@
               </div>
             </section>
 
+}
+@if (patternsTab() === 'routines') {
             <h2 class="section">Apps you use together</h2>
             @if (engine.insights(); as ins) {
               @if (ins.status !== "ready") {
@@ -475,6 +479,8 @@
               </div>
             }
 
+}
+@if (patternsTab() === 'topics') {
             <h2 class="section">Topics you spend time on</h2>
           @if (topicsView(); as tv) {
             @if (tv.topics.length === 0) {
@@ -509,6 +515,8 @@
             <p class="dim">Reading your titles…</p>
           }
 
+}
+@if (patternsTab() === 'accuracy') {
           <h2 class="section">How well does it predict?</h2>
             @if (engine.insights(); as ins) {
               @if (ins.evaluation.status === "ready") {
@@ -551,6 +559,7 @@
             } @else {
               <p class="dim">Analysis isn't available yet.</p>
             }
+}
           }
         }
         @case ("workspaces") {
@@ -558,6 +567,11 @@
             <h1 class="page-title">Workspaces</h1>
             <button type="button" class="cta sm" (click)="engine.addWorkspace()"><app-icon name="plus" [size]="14" />New workspace</button>
           </div>
+          <div class="ctxbar" role="group" aria-label="Workspace sections">
+            <button type="button" class="seg" [class.on]="workspacesTab() === 'mine'" [attr.aria-pressed]="workspacesTab() === 'mine'" (click)="workspacesTab.set('mine')">My workspaces</button>
+            <button type="button" class="seg" [class.on]="workspacesTab() === 'suggested'" [attr.aria-pressed]="workspacesTab() === 'suggested'" (click)="workspacesTab.set('suggested')">Suggested @if (suggestions().length) {<span class="dim">{{ suggestions().length }}</span>}</button>
+          </div>
+          @if (workspacesTab() === 'mine') {
           @if (engine.workspaces().length === 0) {
             <section class="empty-state">
               <h1>No workspaces yet</h1>
@@ -624,7 +638,28 @@
               }
             </div>
           }
+          } @else if (suggestions().length === 0) {
+            <p class="dim">No new suggestions. They appear when the same apps are used together in several work sessions.</p>
+          } @else {
+            <div class="habits">
+              @for (g of suggestions(); track $index) {
+                <article class="habit">
+                  <div class="habit-icons">
+                    @for (a of g.apps; track a.app_id; let last = $last) {
+                      <app-glyph [name]="a.name" [size]="28" />
+                      @if (!last) {
+                        <span class="dim">+</span>
+                      }
+                    }
+                  </div>
+                  <p class="habit-text"><strong>{{ joinNames(g.apps) }}</strong> are used together in {{ g.count }} of your work sessions.</p>
+                  <button type="button" class="ghost sm" (click)="engine.convertGroup(g)"><app-icon name="plus" [size]="13" />Create workspace</button>
+                </article>
+              }
+            </div>
+          }
         }
+
         @case ("rules") {
           <h1 class="page-title">Automation rules</h1>
           <p class="dim lead">Rules change how confident a prediction is. They never launch anything by themselves.</p>
@@ -814,6 +849,13 @@
           @if (engine.demo()) {
             <p class="notice">Forensics reads your real files. Turn off sample data in Settings to use it.</p>
           } @else {
+          <div class="ctxbar" role="group" aria-label="Forensics sections">
+            <button type="button" class="seg" [class.on]="forensicsTab() === 'integrity'" [attr.aria-pressed]="forensicsTab() === 'integrity'" (click)="forensicsTab.set('integrity')">Integrity</button>
+            <button type="button" class="seg" [class.on]="forensicsTab() === 'unusual'" [attr.aria-pressed]="forensicsTab() === 'unusual'" (click)="forensicsTab.set('unusual')">Unusual sessions</button>
+            <button type="button" class="seg" [class.on]="forensicsTab() === 'timeline'" [attr.aria-pressed]="forensicsTab() === 'timeline'" (click)="forensicsTab.set('timeline')">Timeline</button>
+            <button type="button" class="seg" [class.on]="forensicsTab() === 'audit'" [attr.aria-pressed]="forensicsTab() === 'audit'" (click)="forensicsTab.set('audit')">App log</button>
+          </div>
+@if (forensicsTab() === 'integrity') {
             <section class="panel">
               <div class="panel-head">
                 <h2>Record integrity</h2>
@@ -850,7 +892,8 @@
                 Every row is chained to the one before it with a hash, so editing or removing an earlier row is detectable. Rows recorded before the chain existed can't be proven genuine, and someone who could rewrite both files could rebuild the chain.
               </p>
             </section>
-
+}
+@if (forensicsTab() === 'unusual') {
             <section class="panel">
               <div class="panel-head">
                 <h2>Unusual sessions</h2>
@@ -891,7 +934,8 @@
                 Found with an Isolation Forest over time of day, weekday, length and how rare the app is at that hour. A flag means unusual, not wrong. The self-test plants obvious outliers (the most-used app at about 03:00) to check the detector can find them, and says nothing about subtle ones.
               </p>
             </section>
-
+}
+@if (forensicsTab() === 'timeline') {
             <section class="panel">
               <div class="panel-head">
                 <h2>Timeline</h2>
@@ -937,7 +981,8 @@
                 </ul>
               }
             </section>
-
+}
+@if (forensicsTab() === 'audit') {
             <section class="panel">
               <div class="panel-head"><h2>What the app itself did</h2></div>
               @if (privacy.audit().length === 0) {
@@ -960,12 +1005,30 @@
                 </div>
               }
             </section>
+}
           }
         }
 
         @case ("settings") {
-          <h1 class="page-title">Settings</h1>
-          <div class="settings">
+<h1 class="page-title">Settings</h1>
+<div class="settings-layout">
+<nav class="subnav" aria-label="Settings sections">
+<button type="button" [class.on]="settingsTab() === 'general'" [attr.aria-current]="settingsTab() === 'general' ? 'page' : null" (click)="settingsTab.set('general'); card.scrollTop = 0">General</button>
+<button type="button" [class.on]="settingsTab() === 'privacy'" [attr.aria-current]="settingsTab() === 'privacy' ? 'page' : null" (click)="settingsTab.set('privacy'); card.scrollTop = 0">Privacy</button>
+<button type="button" [class.on]="settingsTab() === 'security'" [attr.aria-current]="settingsTab() === 'security' ? 'page' : null" (click)="settingsTab.set('security'); card.scrollTop = 0">Security</button>
+<button type="button" [class.on]="settingsTab() === 'data'" [attr.aria-current]="settingsTab() === 'data' ? 'page' : null" (click)="settingsTab.set('data'); card.scrollTop = 0">Data@if (healthWarnings().length) {<span class="warn-dot" title="Needs attention"></span>}</button>
+</nav>
+<div class="settings" #card>
+            @if (!privacy.settings()?.consent_at && privacy.settings() !== null) {
+              <div class="setting">
+                <div>
+                  <p class="setting-name">Tracking is off</p>
+                  <p class="dim small">You haven't accepted the consent screen yet, so nothing is being recorded.</p>
+                </div>
+                <button type="button" class="cta sm" (click)="privacy.reopenConsent()">Review and start</button>
+              </div>
+            }
+@if (settingsTab() === 'general') {
             <div class="setting">
               <div>
                 <p class="setting-name">Start when I sign in</p>
@@ -977,17 +1040,24 @@
             </div>
             <div class="setting">
               <div>
-                <p class="setting-name">Export data</p>
-                <p class="dim small">Copies your records to a new folder, so you can open them without touching the live files.</p>
+                <p class="setting-name">Suggest apps to open</p>
+                <p class="dim small">At most three quiet notifications an hour, a minute after you sign in or unlock your PC. Nothing opens unless you click Yes. Apps that need an extra confirmation are never offered this way.</p>
               </div>
-              <button type="button" class="ghost sm" [disabled]="engine.exporting()" (click)="engine.exportData()">{{ engine.exporting() ? "Exporting…" : "Export" }}</button>
+              <button type="button" class="switch" role="switch" aria-label="Suggest apps to open" [attr.aria-checked]="privacy.settings()?.suggestions_enabled ?? true" (click)="privacy.setSuggestions(!(privacy.settings()?.suggestions_enabled ?? true))">
+                <span class="track"><span class="thumb"></span></span>
+              </button>
             </div>
+
             <div class="setting">
               <div>
-                <p class="setting-name">Refresh analysis</p>
-                <p class="dim small">Patterns, persona and predictions refresh every hour on their own. Last updated: {{ updatedLabel(engine.insights()?.computed_at ?? null) }}.</p>
+                <p class="setting-name">Apps per suggestion</p>
+                <p class="dim small">The most apps one notification may offer to open together. Only apps that score close to the best match are included, so it is often fewer.</p>
               </div>
-              <button type="button" class="ghost sm" [disabled]="engine.analysing()" (click)="engine.reanalyse()">{{ engine.analysing() ? "Analysing…" : "Refresh now" }}</button>
+              <select class="input" aria-label="Most apps per suggestion" (change)="onSuggestionApps($event)">
+                @for (n of suggestionAppOptions; track n) {
+                  <option [value]="n" [selected]="(privacy.settings()?.suggestion_max_apps ?? 4) === n">Up to {{ n }} {{ n === 1 ? "app" : "apps" }}</option>
+                }
+              </select>
             </div>
             @if (sampleDataOffered()) {
               <div class="setting">
@@ -1010,8 +1080,54 @@
                 <button type="button" class="ghost sm" [disabled]="!uuidInput().trim()" (click)="engine.launchById(uuidInput())">Open</button>
               </div>
             </div>
-            <h2 class="section">Privacy and data</h2>
+            <p class="dim small shortcut-hint">Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>P</kbd> anywhere to open the quick actions.</p>
+}
+@if (settingsTab() === 'privacy') {
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Apps whose window titles are never recorded</p>
+                <p class="dim small">Terminals, password managers, messaging and email apps are always excluded. Add more here, for example notepad.exe. Time in the app is still counted.</p>
+              </div>
+              <div class="tags">
+                @for (x of privacy.settings()?.excluded_exes ?? []; track x) {
+                  <span class="tag">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeExcluded(x)">×</button></span>
+                }
+                @if ((privacy.settings()?.excluded_exes ?? []).length === 0) {
+                  <span class="dim small">None added.</span>
+                }
+              </div>
+              <div class="inline">
+                <input class="input mono" type="text" spellcheck="false" placeholder="app name, for example notepad.exe" aria-label="App to exclude" [value]="newExcluded()" (input)="newExcluded.set(val($event))" (keydown.enter)="addExcluded()" />
+                <button type="button" class="ghost sm" [disabled]="!newExcluded().trim()" (click)="addExcluded()">Add</button>
+              </div>
+            </div>
 
+            <div class="setting stack-col">
+              <div>
+                <p class="setting-name">Extra folders apps may be opened from</p>
+                <p class="dim small">PersonaTrace only opens programs from Program Files, Windows and your AppData folder, never from temp or downloads. Add a folder such as D:\Games to allow more.</p>
+              </div>
+              <div class="tags">
+                @for (x of privacy.settings()?.extra_launch_roots ?? []; track x) {
+                  <span class="tag mono">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeRoot(x)">×</button></span>
+                }
+                @if ((privacy.settings()?.extra_launch_roots ?? []).length === 0) {
+                  <span class="dim small">None added.</span>
+                }
+              </div>
+              <div class="inline">
+                <input class="input mono" type="text" spellcheck="false" placeholder="D:\Games" aria-label="Folder to allow" [value]="newRoot()" (input)="newRoot.set(val($event))" (keydown.enter)="addRoot()" />
+                <button type="button" class="ghost sm" [disabled]="!newRoot().trim()" (click)="addRoot()">Add</button>
+              </div>
+            </div>
+            <p class="note">
+              PersonaTrace records which app is in focus, its window title, and when you start and stop using it. It never records keystrokes or screen contents. Titles from terminals, password managers, messaging and email apps are replaced with "Redacted". Everything stays on this computer.
+            </p>
+}
+@if (settingsTab() === 'security') {
+<app-security />
+}
+@if (settingsTab() === 'data') {
             <div class="setting stack-col">
               <div>
                 <p class="setting-name">Data health</p>
@@ -1044,7 +1160,6 @@
                 <p class="dim small">Loading…</p>
               }
             </div>
-
             <div class="setting">
               <div>
                 <p class="setting-name">Keep records for</p>
@@ -1086,67 +1201,20 @@
                 <button type="button" class="ghost sm" [disabled]="privacy.busy() === 'compact'" (click)="privacy.compactNow()">{{ privacy.busy() === "compact" ? "Archiving…" : "Archive now" }}</button>
               </div>
             </div>
-
             <div class="setting">
               <div>
-                <p class="setting-name">Suggest apps to open</p>
-                <p class="dim small">At most three quiet notifications an hour, a minute after you sign in or unlock your PC. Nothing opens unless you click Yes. Apps that need an extra confirmation are never offered this way.</p>
+                <p class="setting-name">Export data</p>
+                <p class="dim small">Copies your records to a new folder, so you can open them without touching the live files.</p>
               </div>
-              <button type="button" class="switch" role="switch" aria-label="Suggest apps to open" [attr.aria-checked]="privacy.settings()?.suggestions_enabled ?? true" (click)="privacy.setSuggestions(!(privacy.settings()?.suggestions_enabled ?? true))">
-                <span class="track"><span class="thumb"></span></span>
-              </button>
+              <button type="button" class="ghost sm" [disabled]="engine.exporting()" (click)="engine.exportData()">{{ engine.exporting() ? "Exporting…" : "Export" }}</button>
             </div>
-
             <div class="setting">
               <div>
-                <p class="setting-name">Apps per suggestion</p>
-                <p class="dim small">The most apps one notification may offer to open together. Only apps that score close to the best match are included, so it is often fewer.</p>
+                <p class="setting-name">Refresh analysis</p>
+                <p class="dim small">Patterns, persona and predictions refresh every hour on their own. Last updated: {{ updatedLabel(engine.insights()?.computed_at ?? null) }}.</p>
               </div>
-              <select class="input" aria-label="Most apps per suggestion" (change)="onSuggestionApps($event)">
-                @for (n of suggestionAppOptions; track n) {
-                  <option [value]="n" [selected]="(privacy.settings()?.suggestion_max_apps ?? 4) === n">Up to {{ n }} {{ n === 1 ? "app" : "apps" }}</option>
-                }
-              </select>
+              <button type="button" class="ghost sm" [disabled]="engine.analysing()" (click)="engine.reanalyse()">{{ engine.analysing() ? "Analysing…" : "Refresh now" }}</button>
             </div>
-
-            <div class="setting stack-col">
-              <div>
-                <p class="setting-name">Apps whose window titles are never recorded</p>
-                <p class="dim small">Terminals, password managers, messaging and email apps are always excluded. Add more here, for example notepad.exe. Time in the app is still counted.</p>
-              </div>
-              <div class="tags">
-                @for (x of privacy.settings()?.excluded_exes ?? []; track x) {
-                  <span class="tag">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeExcluded(x)">×</button></span>
-                }
-                @if ((privacy.settings()?.excluded_exes ?? []).length === 0) {
-                  <span class="dim small">None added.</span>
-                }
-              </div>
-              <div class="inline">
-                <input class="input mono" type="text" spellcheck="false" placeholder="app name, for example notepad.exe" aria-label="App to exclude" [value]="newExcluded()" (input)="newExcluded.set(val($event))" (keydown.enter)="addExcluded()" />
-                <button type="button" class="ghost sm" [disabled]="!newExcluded().trim()" (click)="addExcluded()">Add</button>
-              </div>
-            </div>
-
-            <div class="setting stack-col">
-              <div>
-                <p class="setting-name">Extra folders apps may be opened from</p>
-                <p class="dim small">PersonaTrace only opens programs from Program Files, Windows and your AppData folder, never from temp or downloads. Add a folder such as D:\Games to allow more.</p>
-              </div>
-              <div class="tags">
-                @for (x of privacy.settings()?.extra_launch_roots ?? []; track x) {
-                  <span class="tag mono">{{ x }}<button type="button" [attr.aria-label]="'Remove ' + x" (click)="privacy.removeRoot(x)">×</button></span>
-                }
-                @if ((privacy.settings()?.extra_launch_roots ?? []).length === 0) {
-                  <span class="dim small">None added.</span>
-                }
-              </div>
-              <div class="inline">
-                <input class="input mono" type="text" spellcheck="false" placeholder="D:\Games" aria-label="Folder to allow" [value]="newRoot()" (input)="newRoot.set(val($event))" (keydown.enter)="addRoot()" />
-                <button type="button" class="ghost sm" [disabled]="!newRoot().trim()" (click)="addRoot()">Add</button>
-              </div>
-            </div>
-
             <div class="setting stack-col danger-zone">
               <div>
                 <p class="setting-name">Delete my data</p>
@@ -1162,22 +1230,9 @@
                 </div>
               }
             </div>
-
-            @if (!privacy.settings()?.consent_at && privacy.settings() !== null) {
-              <div class="setting">
-                <div>
-                  <p class="setting-name">Tracking is off</p>
-                  <p class="dim small">You haven't accepted the consent screen yet, so nothing is being recorded.</p>
-                </div>
-                <button type="button" class="cta sm" (click)="privacy.reopenConsent()">Review and start</button>
-              </div>
-            }
-
-            <p class="dim small shortcut-hint">Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>P</kbd> anywhere to open the quick actions.</p>
-            <p class="note">
-              PersonaTrace records which app is in focus, its window title, and when you start and stop using it. It never records keystrokes or screen contents. Titles from terminals, password managers, messaging and email apps are replaced with "Redacted". Everything stays on this computer.
-            </p>
-          </div>
+}
+</div>
+</div>
         }
       }
     </main>
@@ -1251,3 +1306,5 @@
     <div class="toast" role="status">{{ engine.toast() }}</div>
   }
 </div>
+
+<app-security [lockOnly]="true" />

@@ -316,7 +316,7 @@ fn chain_of(prev: &str, file_sha: &str) -> String {
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    crate::storage::crypto::write(&tmp, bytes).map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
@@ -409,7 +409,7 @@ pub fn load_all() -> Loaded {
     };
     for p in &manifest.partitions {
         let path = dir().join(&p.file);
-        let bytes = match fs::read(&path) {
+        let bytes = match crate::storage::crypto::read(&path) {
             Ok(b) => b,
             Err(e) => {
                 out.problems.push(format!("archive file {} is missing: {e}", p.file));
@@ -458,7 +458,7 @@ pub fn verify() -> ArchiveVerify {
 
     let mut prev = GENESIS.to_string();
     for p in &manifest.partitions {
-        let data = match fs::read(dir().join(&p.file)) {
+        let data = match crate::storage::crypto::read(&dir().join(&p.file)) {
             Ok(d) => d,
             Err(_) => return report(false, format!("{} is missing from the archive.", p.file)),
         };
@@ -511,7 +511,7 @@ pub fn prune_older_than(cutoff: DateTime<Utc>) -> Result<usize, String> {
             continue;
         }
         // straddles the cutoff: rewrite without the old rows
-        let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+        let bytes = crate::storage::crypto::read(&path).map_err(|e| e.to_string())?;
         let rows = decode(&bytes, &p.file)?;
         let keep: Vec<AppRow> = rows.iter().filter(|r| r.ended_at >= cutoff).cloned().collect();
         removed += rows.len() - keep.len();
@@ -561,7 +561,7 @@ pub struct TermStore {
 }
 
 pub fn read_terms() -> TermStore {
-    fs::read_to_string(dir().join(TERMS))
+    crate::storage::crypto::read_string(&dir().join(TERMS))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()

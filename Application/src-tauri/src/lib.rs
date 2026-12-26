@@ -168,8 +168,8 @@ async fn launch_app(handle: tauri::AppHandle, db: State<'_, Db>, app_id: Uuid) -
 }
 
 #[tauri::command]
-fn export_data(db: State<'_, Db>) -> Result<String, String> {
-    let dest = maintenance::export_for_analysis(&db)?;
+fn export_data(db: State<'_, Db>, encrypted: Option<bool>) -> Result<String, String> {
+    let dest = maintenance::export_for_analysis(&db, encrypted.unwrap_or(true))?;
     let _ = std::process::Command::new("explorer").arg(&dest).spawn(); // opens the folder
     Ok(dest.to_string_lossy().into_owned())
 }
@@ -260,6 +260,61 @@ fn set_excluded(list: Vec<String>) -> Result<settings::Settings, String> {
     let next = settings::update(|s| s.excluded_exes = list)?;
     audit::log("settings", &format!("{} extra apps excluded from titles", next.excluded_exes.len()), "ok");
     Ok(next)
+}
+
+#[tauri::command]
+fn set_untracked(list: Vec<String>) -> Result<settings::Settings, String> {
+    settings::update(|s| s.untracked_exes = list)
+}
+
+#[tauri::command]
+fn security_status() -> storage::crypto::Status {
+    storage::crypto::status()
+}
+
+#[tauri::command]
+fn unlock(db: State<'_, Db>, password: String) -> Result<(), String> {
+    let mut d = db.lock().unwrap_or_else(|e| e.into_inner());
+    if storage::crypto::unlocked() {
+        return Ok(());
+    }
+    storage::crypto::unlock(Some(&password))?;
+    *d = AppDatabase::create_or_load_database();
+    Ok(())
+}
+
+#[tauri::command]
+fn set_encryption(db: State<'_, Db>, on: bool) -> Result<(), String> {
+    let _d = db.lock().unwrap_or_else(|e| e.into_inner()); // no writes while converting
+    storage::crypto::set_encrypt(on)?;
+    audit::log("security", &format!("encryption on: {on}"), "ok");
+    Ok(())
+}
+
+#[tauri::command]
+fn prepare_hardware_change(db: State<'_, Db>) -> Result<(), String> {
+    let _d = db.lock().unwrap_or_else(|e| e.into_inner());
+    storage::crypto::prepare_hardware_change(&maintenance::backup_root())?;
+    audit::log("security", "decrypted for a hardware change", "ok");
+    Ok(())
+}
+
+#[tauri::command]
+fn clean_database(db: State<'_, Db>, include_exports: bool, apply: bool) -> maintenance::Cleanup {
+    let _d = db.lock().unwrap_or_else(|e| e.into_inner()); // no writes while deleting
+    let done = maintenance::clean_up(
+        std::path::Path::new(database::PATH), &maintenance::backup_root(), include_exports, apply);
+    if apply {
+        audit::log("cleanup", &format!("{} items removed", done.items.len()), "ok");
+    }
+    done
+}
+
+#[tauri::command]
+fn set_key_password(password: Option<String>) -> Result<(), String> {
+    storage::crypto::set_password(password.as_deref())?;
+    audit::log("security", "key protection changed", "ok");
+    Ok(())
 }
 
 #[tauri::command]
@@ -762,6 +817,9 @@ fn tray_hint_once() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Err(e) = storage::crypto::init() {
+        database::log_error(&format!("encryption key: {e}"));
+    }
     let db: Db = Arc::new(Mutex::new(AppDatabase::create_or_load_database()));
     let device_id = database::load_or_create_device_id();
     let paused = Arc::new(AtomicBool::new(settings::get().consent_at.is_none()));
@@ -826,6 +884,9 @@ pub fn run() {
 
             audit::log("app", &format!("started, version {}", maintenance::AGENT_VERSION), "ok");
             maintenance::write_meta(device_id);
+            if !storage::crypto::unlocked() {
+                notification::show_info("PersonaTrace is locked", "Open it and unlock to resume tracking.");
+            }
             suggestions::start(app.handle().clone());
             icons::start(app.handle().clone());
             maintenance::start_backup_thread(backup_db);
@@ -869,7 +930,14 @@ pub fn run() {
             week_summary,
             save_png,
             data_health,
-            export_report
+            export_report,
+            set_untracked,
+            security_status,
+            unlock,
+            set_encryption,
+            set_key_password,
+            prepare_hardware_change,
+            clean_database
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

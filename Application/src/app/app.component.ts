@@ -1,3 +1,4 @@
+import { SecurityComponent } from "./security.component";
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, inject, signal, viewChild } from "@angular/core";
 import {
   CATEGORY_COLORS,
@@ -30,7 +31,7 @@ interface PaletteItem {
 
 @Component({
   selector: "app-root",
-  imports: [AppIconComponent, AppGlyphComponent, BlueprintComponent],
+  imports: [SecurityComponent, AppIconComponent, AppGlyphComponent, BlueprintComponent],
   templateUrl: "./app.component.html",
   styleUrl: "./app.component.css",
 })
@@ -72,6 +73,11 @@ export class AppComponent implements OnInit, OnDestroy {
   private unlistenPalette?: UnlistenFn;
 
   hoverCell = signal<HeatCell | null>(null);
+  settingsTab = signal<"general" | "privacy" | "security" | "data">("general");
+  patternsTab = signal<"overview" | "routines" | "topics" | "accuracy">("overview");
+  forensicsTab = signal<"integrity" | "unusual" | "timeline" | "audit">("integrity");
+  workspacesTab = signal<"mine" | "suggested">("mine");
+  suggestions = computed(() => (this.engine.insights()?.groups ?? []).filter((g) => !this.engine.isGroupConverted(g)));
   uuidInput = signal("");
   ruleStart = signal(9);
   ruleEnd = signal(11);

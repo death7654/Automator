@@ -56,7 +56,7 @@ fn path() -> std::path::PathBuf {
 }
 
 fn read_all() -> Vec<AuditEntry> {
-    let Ok(mut rdr) = ReaderBuilder::new().flexible(true).from_path(path()) else {
+    let Ok(mut rdr) = crate::storage::crypto::csv_reader(&path(), true) else {
         return Vec::new();
     };
     rdr.deserialize::<AuditEntry>().filter_map(|r| r.ok()).collect()
@@ -65,14 +65,14 @@ fn read_all() -> Vec<AuditEntry> {
 /// Files written by an earlier version have no hash column. Add it, chaining the old lines
 /// from the moment of the upgrade.
 fn migrate_if_needed() {
-    let Ok(text) = fs::read_to_string(path()) else { return };
+    let Ok(text) = crate::storage::crypto::read_string(&path()) else { return };
     let first = text.lines().next().unwrap_or("");
     if first.is_empty() || first.trim_end().ends_with(",hash") {
         return;
     }
     let entries = read_all();
     let tmp = Path::new(PATH).join("audit.csv.tmp");
-    let Ok(mut w) = WriterBuilder::new().has_headers(false).from_path(&tmp) else { return };
+    let Ok(mut w) = crate::storage::crypto::writer(&tmp) else { return };
     let _ = w.write_record(HEADERS);
     let mut prev = GENESIS.to_string();
     for e in &entries {
@@ -90,6 +90,9 @@ pub fn log(action: &str, detail: &str, outcome: &str) {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Path::new(PATH);
     let _ = fs::create_dir_all(dir);
+    if !crate::storage::crypto::unlocked() {
+        return;
+    }
 
     if state.is_none() {
         migrate_if_needed();
@@ -110,7 +113,7 @@ pub fn log(action: &str, detail: &str, outcome: &str) {
     let at = Utc::now().to_rfc3339();
     let hash = line_hash(&prev, &at, action, detail, outcome);
 
-    let mut w = WriterBuilder::new().has_headers(false).from_writer(file);
+    let mut w = WriterBuilder::new().has_headers(false).from_writer(crate::storage::crypto::Sealed::new(file));
     if needs_header {
         let _ = w.write_record(HEADERS);
     }

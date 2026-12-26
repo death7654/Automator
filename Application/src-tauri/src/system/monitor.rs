@@ -8,6 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+/// Windows shell, lock screen and sign-in processes: never apps the user opened.
+const SYSTEM_EXES: &[&str] = &[
+    "lockapp.exe", "logonui.exe", "shellhost.exe", "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "textinputhost.exe",
+    "consent.exe", "credentialuibroker.exe", "useroobebroker.exe", "dwm.exe", "ctfmon.exe",
+];
+
 pub fn start(
     db: Arc<Mutex<AppDatabase>>,
     device_id: Uuid,
@@ -42,11 +49,13 @@ pub fn start(
                     title: w.title,
                 }
             });
-            // System flyouts and the lock screen are not apps the user opened
+            if !crate::storage::crypto::unlocked() {
+                continue;
+            }
+            let untracked = crate::storage::settings::get().untracked_exes;
             let win = win.filter(|w| {
-                !["ShellHost.exe", "LockApp.exe"]
-                    .iter()
-                    .any(|n| w.exe_name.eq_ignore_ascii_case(n))
+                let exe = w.exe_name.to_ascii_lowercase();
+                !SYSTEM_EXES.contains(&exe.as_str()) && !untracked.contains(&exe)
             });
 
             if let Ok(mut d) = db.lock() {

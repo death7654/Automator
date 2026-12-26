@@ -23,6 +23,8 @@ pub struct Settings {
     /// Extra executables (lower case, for example "notepad.exe") whose window titles are
     /// never recorded. These add to the built-in list in policy.rs.
     pub excluded_exes: Vec<String>,
+    /// Executables that are not tracked at all, on top of the built-in Windows list.
+    pub untracked_exes: Vec<String>,
     /// Extra folders the launcher may start programs from, on top of Program Files etc.
     pub extra_launch_roots: Vec<String>,
     /// Allow occasional "Open these apps?" notifications.
@@ -41,6 +43,7 @@ impl Default for Settings {
             retention_days: None,
             excluded_exes: Vec::new(),
             extra_launch_roots: Vec::new(),
+            untracked_exes: Vec::new(),
             suggestions_enabled: true,
             suggestion_max_apps: 4,
             hot_days: 14,
@@ -81,6 +84,7 @@ pub fn update<F: FnOnce(&mut Settings)>(change: F) -> Result<Settings, String> {
 
     next.excluded_exes = clean_list(&next.excluded_exes, true);
     next.extra_launch_roots = clean_list(&next.extra_launch_roots, false);
+    next.untracked_exes = clean_list(&next.untracked_exes, true);
     next.hot_days = next.hot_days.clamp(3, 120);
     next.suggestion_max_apps = next.suggestion_max_apps.clamp(1, 8);
     if let Some(d) = next.retention_days {

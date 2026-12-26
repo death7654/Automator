@@ -65,7 +65,7 @@ fn chain_path() -> std::path::PathBuf {
 }
 
 pub fn read_chain() -> Vec<ChainRow> {
-    let Ok(mut rdr) = ReaderBuilder::new().from_path(chain_path()) else {
+    let Ok(mut rdr) = crate::storage::crypto::csv_reader(&chain_path(), false) else {
         return Vec::new();
     };
     rdr.deserialize::<ChainRow>().filter_map(|r| r.ok()).collect()
@@ -82,7 +82,7 @@ pub fn append(row: &AppRow, prev_tip: &str) -> Result<String, String> {
         .append(true)
         .open(&path)
         .map_err(|e| e.to_string())?;
-    let mut w = WriterBuilder::new().has_headers(false).from_writer(file);
+    let mut w = WriterBuilder::new().has_headers(false).from_writer(crate::storage::crypto::Sealed::new(file));
     if needs_header {
         w.write_record(["id", "row_hash"]).map_err(|e| e.to_string())?;
     }
@@ -100,9 +100,7 @@ pub fn rebuild(rows: &[AppRow]) -> Result<String, String> {
     let tmp = dir.join("integrity.csv.tmp");
     let mut tip = GENESIS.to_string();
     {
-        let mut w = WriterBuilder::new()
-            .has_headers(false)
-            .from_path(&tmp)
+        let mut w = crate::storage::crypto::writer(&tmp)
             .map_err(|e| e.to_string())?;
         w.write_record(["id", "row_hash"]).map_err(|e| e.to_string())?;
         for r in rows {
@@ -158,7 +156,7 @@ pub fn reconcile(rows: &[AppRow]) -> String {
 /// Reads app_usage.csv from disk (not from memory) and checks it against the chain.
 pub fn verify() -> VerifyReport {
     let usage_path = Path::new(PATH).join(USAGE_FILE);
-    let mut rdr = match ReaderBuilder::new().from_path(&usage_path) {
+    let mut rdr = match crate::storage::crypto::csv_reader(&usage_path, false) {
         Ok(r) => r,
         Err(e) => {
             return VerifyReport {
