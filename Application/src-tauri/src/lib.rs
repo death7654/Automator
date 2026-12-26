@@ -40,6 +40,8 @@ struct AppTotal {
     executable_name: String,
     total_secs: u64,
     sessions: u32,
+    /// Bar length, relative to the most used app
+    bar_pct: u32,
 }
 
 #[derive(Serialize)]
@@ -108,10 +110,15 @@ fn today_summary(db: State<'_, Db>) -> Vec<AppTotal> {
                 executable_name: a.executable_name.clone(),
                 total_secs: secs,
                 sessions: n,
+                bar_pct: 0,
             })
         })
         .collect();
     out.sort_by(|a, b| b.total_secs.cmp(&a.total_secs));
+    let max = out.first().map_or(1, |a| a.total_secs.max(1));
+    for a in &mut out {
+        a.bar_pct = ((a.total_secs * 100 + max / 2) / max).max(2) as u32;
+    }
     out
 }
 
@@ -451,11 +458,23 @@ async fn anomaly_selftest(db: State<'_, Db>) -> Result<anomaly::SelfTest, String
     Ok(result)
 }
 
+fn percent_change(now: u64, before: u64) -> f64 {
+    (now as f64 - before as f64) * 100.0 / before as f64
+}
+
+/// The same rule the suggestions use: a week of real use.
+#[tauri::command]
+fn has_enough_data(db: State<'_, Db>) -> bool {
+    system::websites::enough_data(&db.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 #[derive(Serialize)]
 struct WeekDay {
     start: DateTime<Utc>,
     label: String,
     secs: u64,
+    /// Column height, relative to the busiest day
+    pct: f64,
 }
 
 #[derive(Serialize)]
@@ -463,6 +482,8 @@ struct WeekApp {
     name: String,
     secs: u64,
     prev_secs: u64,
+    /// "new", "+12%", or empty when there is too little to compare
+    change: String,
 }
 
 #[derive(Serialize)]
@@ -470,6 +491,7 @@ struct WeekSummary {
     days: Vec<WeekDay>,
     total_secs: u64,
     prev_total_secs: u64,
+    change_pct: Option<i64>,
     apps: Vec<WeekApp>,
 }
 
@@ -528,6 +550,7 @@ fn week_summary(db: State<'_, Db>) -> WeekSummary {
         add(c.app_id, c.started_at, Utc::now().min(tomorrow));
     }
 
+    let busiest = day_secs.iter().copied().max().unwrap_or(0).max(1);
     let days: Vec<WeekDay> = bounds
         .iter()
         .enumerate()
@@ -535,6 +558,7 @@ fn week_summary(db: State<'_, Db>) -> WeekSummary {
             start: *a,
             label: a.with_timezone(&Local).format("%a").to_string(),
             secs: day_secs[i],
+            pct: day_secs[i] as f64 * 100.0 / busiest as f64,
         })
         .collect();
 
@@ -545,6 +569,13 @@ fn week_summary(db: State<'_, Db>) -> WeekSummary {
                 name: a.application_name.clone(),
                 secs,
                 prev_secs,
+                change: if prev_secs == 0 && prev_total > 0 {
+                    "new".to_string()
+                } else if prev_secs >= 600 {
+                    format!("{:+.0}%", percent_change(secs, prev_secs))
+                } else {
+                    String::new()
+                },
             })
         })
         .filter(|a| a.secs > 0)
@@ -556,6 +587,7 @@ fn week_summary(db: State<'_, Db>) -> WeekSummary {
         total_secs: day_secs.iter().sum(),
         prev_total_secs: prev_total,
         days,
+        change_pct: (prev_total >= 1800).then(|| percent_change(day_secs.iter().sum(), prev_total).round() as i64),
         apps,
     }
 }
@@ -991,6 +1023,10 @@ pub fn run() {
             prepare_hardware_change,
             clean_database,
             context_suggest,
+            has_enough_data,
+            intelligence::analysis::usage_analysis,
+            intelligence::analysis::rank_workspaces,
+            intelligence::analysis::rule_matches,
             system::websites::website_usage
         ])
         .build(tauri::generate_context!())

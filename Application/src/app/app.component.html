@@ -778,7 +778,7 @@
                             <app-icon name="open" [size]="14" />
                           </button>
                         </span>
-                        <div class="meter"><div class="meter-fill" [style.width.%]="barWidth(a.total_secs)"></div></div>
+                        <div class="meter"><div class="meter-fill" [style.width.%]="barWidth(a)"></div></div>
                       </li>
                     }
                   </ul>
@@ -845,7 +845,7 @@
                       <div class="wk-col" [class.today]="d.today">
                         <span class="wk-val">{{ d.secs ? fmtDuration(d.secs) : "" }}</span>
                         <div class="wk-track">
-                          <div class="wk-fill" [style.height.%]="d.secs ? (d.secs / weekView().max) * 100 : 0" [title]="d.label + ': ' + fmtDuration(d.secs)"></div>
+                          <div class="wk-fill" [style.height.%]="d.pct" [title]="d.label + ': ' + fmtDuration(d.secs)"></div>
                         </div>
                         <span class="wk-day">{{ d.label }}</span>
                       </div>
@@ -908,7 +908,7 @@
                     <app-glyph [name]="s.name" [size]="34" />
                     <div>
                       <p class="site-name">{{ s.name }} @if (s.suggested_in.length) { <span class="small dim">Suggested now in {{ s.suggested_in.join(", ") }}</span> }</p>
-                      <p class="small dim">{{ s.days }} {{ s.days === 1 ? "day" : "days" }}, {{ s.visits }} {{ s.visits === 1 ? "visit" : "visits" }}, busiest around {{ web.peak(s) }}</p>
+                      <p class="small dim">{{ s.days }} {{ s.days === 1 ? "day" : "days" }}, {{ s.visits }} {{ s.visits === 1 ? "visit" : "visits" }}, busiest around {{ web.clock(s.peak_hour) }}</p>
                     </div>
                     <span class="s-dur">{{ fmtDuration(s.secs) }}</span>
                     @if (s.url) {
@@ -916,7 +916,7 @@
                     } @else {
                       <span></span>
                     }
-                    <div class="site-hours" role="img" [attr.aria-label]="s.name + ' by hour of day, busiest around ' + web.peak(s)">
+                    <div class="site-hours" role="img" [attr.aria-label]="s.name + ' by hour of day, busiest around ' + web.clock(s.peak_hour)">
                       @for (h of s.hours; track $index) {
                         <i [class.now]="$index === web.hourNow()" [style.height.%]="web.height(s, h)" [title]="web.clock($index) + ': ' + fmtDuration(h)"></i>
                       }

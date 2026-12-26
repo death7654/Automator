@@ -146,10 +146,14 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
   /** Same bar as the backend: 200 sessions over at least 7 days. */
-  enoughData = computed(() => {
-    const s = this.engine.sessions();
-    return this.engine.demo() || (s.length >= 200 && new Set(s.map((x) => new Date(x.start).toDateString())).size >= 7);
+  /** The backend decides this; sample data always counts as enough. */
+  private realEnough = signal(false);
+  private checkEnough = effect(() => {
+    this.engine.sessions(); // check again when new sessions arrive
+    if (this.engine.demo()) return;
+    void invoke<boolean>("has_enough_data").then((v) => this.realEnough.set(v)).catch(() => {});
   });
+  enoughData = computed(() => this.engine.demo() || this.realEnough());
   newUrl = signal("");
   withoutUrl(urls: string[] = [], url: string): string[] {
     return urls.filter((u) => u !== url);
@@ -257,85 +261,18 @@ export class AppComponent implements OnInit, OnDestroy {
   });
 
   // ---------- this week (Activity view) ----------
-  private static overlap(s: { start: number; end: number }, from: number, to: number): number {
-    const a = Math.max(s.start, from);
-    const b = Math.min(s.end, to);
-    return b > a ? (b - a) / 1000 : 0;
-  }
-  weekDays = computed(() => {
-    const today = AppComponent.startOfDay(this.engine.minute() * 60000);
-    const sessions = this.engine.sessions();
-    return Array.from({ length: 7 }, (_, i) => {
-      const start = today - (6 - i) * 86400000;
-      let secs = 0;
-      for (const s of sessions) secs += AppComponent.overlap(s, start, start + 86400000);
-      return {
-        start,
-        secs,
-        label: new Date(start).toLocaleDateString([], { weekday: "short" }),
-        today: i === 6,
-      };
-    });
-  });
   /** The weekly summary the template shows: from the backend, or from sessions in sample mode. */
   weekView = computed(() => {
     const w = this.privacy.week();
     if (!this.engine.demo() && w) {
-      const apps = w.apps.map((a) => {
-        let change = "";
-        if (a.prev_secs === 0 && w.prev_total_secs > 0) change = "new";
-        else if (a.prev_secs >= 600) {
-          const pct = Math.round(((a.secs - a.prev_secs) / a.prev_secs) * 100);
-          change = (pct > 0 ? "+" : "") + pct + "%";
-        }
-        return { name: a.name, secs: a.secs, change };
-      });
       return {
-        days: w.days.map((d, i) => ({ start: Date.parse(d.start), secs: d.secs, label: d.label, today: i === 6 })),
-        max: Math.max(1, ...w.days.map((d) => d.secs)),
+        days: w.days.map((d, i) => ({ start: Date.parse(d.start), secs: d.secs, pct: d.pct, label: d.label, today: i === 6 })),
         total: w.total_secs,
-        change: w.prev_total_secs >= 1800 ? Math.round(((w.total_secs - w.prev_total_secs) / w.prev_total_secs) * 100) : null,
-        apps,
+        change: w.change_pct,
+        apps: w.apps,
       };
     }
-    return { days: this.weekDays(), max: this.weekMax(), total: this.weekTotal(), change: this.weekChange(), apps: this.weekApps() };
-  });
-  weekMax = computed(() => Math.max(1, ...this.weekDays().map((d) => d.secs)));
-  weekTotal = computed(() => this.weekDays().reduce((a, d) => a + d.secs, 0));
-  weekChange = computed(() => {
-    const today = AppComponent.startOfDay(this.engine.minute() * 60000);
-    const weekStart = today - 6 * 86400000;
-    const prevStart = weekStart - 7 * 86400000;
-    let prev = 0;
-    for (const s of this.engine.sessions()) prev += AppComponent.overlap(s, prevStart, weekStart);
-    if (prev < 1800) return null;
-    return Math.round(((this.weekTotal() - prev) / prev) * 100);
-  });
-  weekApps = computed(() => {
-    const today = AppComponent.startOfDay(this.engine.minute() * 60000);
-    const weekStart = today - 6 * 86400000;
-    const prevStart = weekStart - 7 * 86400000;
-    const cur = new Map<string, number>();
-    const prev = new Map<string, number>();
-    for (const s of this.engine.sessions()) {
-      const a = AppComponent.overlap(s, weekStart, today + 86400000);
-      if (a > 0) cur.set(s.name, (cur.get(s.name) ?? 0) + a);
-      const b = AppComponent.overlap(s, prevStart, weekStart);
-      if (b > 0) prev.set(s.name, (prev.get(s.name) ?? 0) + b);
-    }
-    return [...cur.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([name, secs]) => {
-        const p = prev.get(name) ?? 0;
-        let change = "";
-        if (p === 0 && prev.size > 0) change = "new";
-        else if (p >= 600) {
-          const pct = Math.round(((secs - p) / p) * 100);
-          change = (pct > 0 ? "+" : "") + pct + "%";
-        }
-        return { name, secs, change };
-      });
+    return this.engine.analysis().week;
   });
 
   async saveHeatmapImage(): Promise<void> {
@@ -751,8 +688,8 @@ export class AppComponent implements OnInit, OnDestroy {
   updatedLabel(iso: string | null): string {
     return iso ? new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "not yet";
   }
-  barWidth(secs: number): number {
-    return Math.max(2, Math.round((secs / this.engine.maxToday()) * 100));
+  barWidth(a: { bar_pct?: number }): number {
+    return a.bar_pct ?? 0;
   }
   cellLabel(c: HeatCell): string {
     return `${this.days[c.day]} ${fmtHour(c.hour)}: ${c.secs ? fmtDuration(c.secs) : "no activity"}`;

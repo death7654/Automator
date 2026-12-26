@@ -6,6 +6,7 @@
 use crate::storage::database::{self, AppDatabase};
 use chrono::{Local, Timelike};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const BROWSERS: &[&str] = &[
@@ -77,17 +78,53 @@ fn site_of(title: &str) -> Option<usize> {
     })
 }
 
+/// One title row, already matched against the site list.
+struct Visit {
+    app_id: Uuid,
+    at: chrono::DateTime<chrono::Utc>,
+    site: Option<usize>,
+    private: bool,
+}
+
+type Stamp = (std::time::SystemTime, u64);
+static CACHE: Mutex<Option<(Stamp, Arc<Vec<Visit>>)>> = Mutex::new(None);
+
+/// Every title row, sorted by browser then time. titles.csv is only read again after it changes.
+fn visits() -> Arc<Vec<Visit>> {
+    let stamp = database::titles_stamp();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached, rows)) = cache.as_ref() {
+        if Some(*cached) == stamp {
+            return Arc::clone(rows);
+        }
+    }
+    let mut rows: Vec<Visit> = database::read_titles_from_disk()
+        .into_iter()
+        .map(|r| Visit {
+            app_id: r.app_id,
+            at: r.at,
+            site: site_of(&r.title),
+            private: r.title.contains("InPrivate") || r.title.contains("Private Browsing"),
+        })
+        .collect();
+    rows.sort_by_key(|v| (v.app_id, v.at));
+    let rows = Arc::new(rows);
+    // an empty result may just mean the file is locked, so try again next time
+    *cache = stamp.filter(|_| !rows.is_empty()).map(|s| (s, Arc::clone(&rows)));
+    rows
+}
+
 /// Up to `max` (name, address) pairs you usually visit within two hours of now.
 pub fn usual_sites(browsers: &HashSet<Uuid>, max: usize) -> Vec<(&'static str, &'static str)> {
     let hour = Local::now().hour() as i32;
     let mut seen: HashMap<usize, HashSet<chrono::NaiveDate>> = HashMap::new();
-    for row in database::read_titles_from_disk() {
+    for row in visits().iter() {
         let at = row.at.with_timezone(&Local);
         let gap = (at.hour() as i32 - hour).abs();
         if !browsers.contains(&row.app_id) || gap.min(24 - gap) > 2 {
             continue;
         }
-        if let Some(site) = site_of(&row.title) {
+        if let Some(site) = row.site {
             seen.entry(site).or_default().insert(at.date_naive());
         }
     }
@@ -130,19 +167,20 @@ pub struct SiteTotal {
     days: u32,
     /// Seconds spent in each hour of the day, local time
     hours: [u64; 24],
+    peak_hour: usize,
     /// Browsers that would offer it if started now
     suggested_in: Vec<String>,
 }
 
 /// Time per website over the last `days` days, worked out from browser window titles.
 #[tauri::command]
-pub fn website_usage(db: tauri::State<'_, std::sync::Arc<std::sync::Mutex<AppDatabase>>>, days: u32) -> Vec<SiteTotal> {
+pub async fn website_usage(db: tauri::State<'_, std::sync::Arc<std::sync::Mutex<AppDatabase>>>, days: u32) -> Result<Vec<SiteTotal>, String> {
     let now = chrono::Utc::now();
     let first_day = Local::now().date_naive() - chrono::Duration::days(i64::from(days.clamp(1, 90)) - 1);
     let recent = |t: chrono::DateTime<chrono::Utc>| t.with_timezone(&Local).date_naive() >= first_day;
 
     // copy what is needed so the lock isn't held while titles are read from disk
-    let (browsers, sessions, per_browser) = {
+    let (sessions, per_browser) = {
         let d = db.lock().unwrap_or_else(|e| e.into_inner());
         let browsers = browser_ids(&d);
         let mut sessions: Vec<_> = d
@@ -158,31 +196,23 @@ pub fn website_usage(db: tauri::State<'_, std::sync::Arc<std::sync::Mutex<AppDat
         for a in d.apps.values().filter(|a| browsers.contains(&a.app_id)) {
             per_browser.entry(browser_label(&a.executable_name)).or_default().insert(a.app_id);
         }
-        (browsers, sessions, per_browser)
+        (sessions, per_browser)
     };
 
-    let mut titles: HashMap<Uuid, Vec<_>> = HashMap::new();
-    for row in database::read_titles_from_disk() {
-        if browsers.contains(&row.app_id) {
-            titles.entry(row.app_id).or_default().push((row.at, row.title));
-        }
-    }
-    for list in titles.values_mut() {
-        list.sort_by_key(|t| t.0);
-    }
+    let rows = visits();
 
     // None is every page that isn't a known site
     let mut totals: HashMap<Option<usize>, (u64, u32, HashSet<chrono::NaiveDate>, [u64; 24])> = HashMap::new();
     for (app_id, start, end) in sessions {
-        let Some(list) = titles.get(&app_id) else { continue };
-        let from = list.partition_point(|t| t.0 < start);
-        let mut inside = list[from..].iter().take_while(|t| t.0 < end).peekable();
-        while let Some((at, title)) = inside.next() {
-            if title.contains("InPrivate") || title.contains("Private Browsing") {
+        let from = rows.partition_point(|v| (v.app_id, v.at) < (app_id, start));
+        let mut inside = rows[from..].iter().take_while(|v| v.app_id == app_id && v.at < end).peekable();
+        while let Some(visit) = inside.next() {
+            if visit.private {
                 continue;
             }
-            let until = inside.peek().map_or(end, |t| t.0);
-            let entry = totals.entry(site_of(title)).or_default();
+            let at = &visit.at;
+            let until = inside.peek().map_or(end, |v| v.at);
+            let entry = totals.entry(visit.site).or_default();
             entry.0 += (until - *at).num_seconds().max(0) as u64;
             entry.1 += 1;
             entry.2.insert(at.with_timezone(&Local).date_naive());
@@ -215,11 +245,12 @@ pub fn website_usage(db: tauri::State<'_, std::sync::Arc<std::sync::Mutex<AppDat
                 visits,
                 days: seen.len() as u32,
                 hours,
+                peak_hour: (0..24).max_by_key(|&h| hours[h]).unwrap_or(0),
                 suggested_in: known.and_then(|s| suggested.get(s.0).cloned()).unwrap_or_default(),
             }
         })
         .collect();
     // most used first, "Other pages" last
     out.sort_by_key(|s| (s.url.is_none(), std::cmp::Reverse(s.secs)));
-    out
+    Ok(out)
 }

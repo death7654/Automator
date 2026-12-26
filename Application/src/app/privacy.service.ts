@@ -75,10 +75,11 @@ export interface AuditVerify {
   message: string;
 }
 export interface WeekSummary {
-  days: { start: string; label: string; secs: number }[];
+  days: { start: string; label: string; secs: number; pct: number }[];
   total_secs: number;
   prev_total_secs: number;
-  apps: { name: string; secs: number; prev_secs: number }[];
+  change_pct: number | null;
+  apps: { name: string; secs: number; prev_secs: number; change: string }[];
 }
 export interface Anomaly {
   id: string;

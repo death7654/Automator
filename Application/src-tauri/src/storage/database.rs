@@ -228,6 +228,12 @@ fn rewrite_titles_file(rows: &[TitleRow]) -> Result<(), String> {
     fs::rename(&tmp, dir.join(TITLES_CSV_FILE)).map_err(|e| e.to_string())
 }
 
+/// Changes whenever titles.csv does, so readers can tell when to parse it again.
+pub fn titles_stamp() -> Option<(std::time::SystemTime, u64)> {
+    let meta = fs::metadata(Path::new(PATH).join(TITLES_CSV_FILE)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 pub fn read_titles_from_disk() -> Vec<TitleRow> {
     let Ok(mut rdr) = crate::storage::crypto::csv_reader(&Path::new(PATH).join(TITLES_CSV_FILE), false) else {
         return Vec::new();

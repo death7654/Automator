@@ -9,6 +9,7 @@ export interface SiteTotal {
   suggested_in: string[];
   days: number;
   hours: number[];
+  peak_hour: number;
 }
 
 export class WebsitesStore {
@@ -35,18 +36,10 @@ export class WebsitesStore {
   height(s: SiteTotal, secs: number): number {
     return (secs / Math.max(1, ...s.hours)) * 100;
   }
-  peak(s: SiteTotal): string {
-    return this.clock(s.hours.indexOf(Math.max(...s.hours)));
-  }
   clock(h: number): string {
     return `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
   }
   hourNow(): number {
     return new Date().getHours();
-  }
-  time(secs: number): string {
-    const m = Math.floor(secs / 60);
-    if (m < 1) return "under 1 min";
-    return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${m % 60}m`;
   }
 }

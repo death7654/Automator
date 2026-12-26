@@ -21,6 +21,8 @@ export interface AppTotal {
   executable_name: string;
   total_secs: number;
   sessions: number;
+  /** Set by the backend; absent for sample data */
+  bar_pct?: number;
 }
 interface UsageRaw {
   id: string;
@@ -117,7 +119,18 @@ export interface SessionGroup {
 
 /* ---------- helpers ---------- */
 
-const SEP = "\u0001";
+interface Analysis {
+  hourly: Record<string, number[]>;
+  habits: Habit[];
+  today: AppTotal[];
+  week: {
+    days: { start: number; label: string; secs: number; pct: number; today: boolean }[];
+    total: number;
+    change: number | null;
+    apps: { name: string; secs: number; change: string }[];
+  };
+  heat: Omit<HeatCell, "category">[][];
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const CATEGORY_COLORS: Record<Category, string> = {
@@ -164,23 +177,6 @@ export function fmtTime(ms: number): string {
 }
 export function fmtHour(h: number): string {
   return `${String(h).padStart(2, "0")}:00`;
-}
-
-function inWindow(hour: number, start: number, end: number): boolean {
-  if (start === end) return true;
-  return start < end ? hour >= start && hour < end : hour >= start || hour < end;
-}
-
-function eachHour(s: Session, cb: (day: number, hour: number, secs: number, dateKey: string) => void): void {
-  let t = s.start;
-  while (t < s.end) {
-    const d = new Date(t);
-    const next = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime();
-    if (next <= t) break;
-    const sliceEnd = Math.min(next, s.end);
-    cb((d.getDay() + 6) % 7, d.getHours(), (sliceEnd - t) / 1000, d.toDateString());
-    t = sliceEnd;
-  }
 }
 
 function load<T>(key: string, fallback: T): T {
@@ -370,24 +366,8 @@ export class WorkspaceEngineService {
   nameById = computed(() => new Map(this.apps().map((a) => [a.app_id, a.name])));
   idByName = computed(() => new Map(this.apps().map((a) => [a.name, a.app_id])));
 
-  today = computed<AppTotal[]>(() => {
-    if (!this.demo()) return this.realToday();
-    const midnight = new Date();
-    midnight.setHours(0, 0, 0, 0);
-    const acc = new Map<string, { secs: number; n: number }>();
-    for (const s of this.demoSessions()) {
-      if (s.start < midnight.getTime()) continue;
-      const e = acc.get(s.app_id) ?? { secs: 0, n: 0 };
-      e.secs += s.dur;
-      e.n += 1;
-      acc.set(s.app_id, e);
-    }
-    return [...acc.entries()]
-      .map(([id, e]) => ({ app_id: id, application_name: this.nameById().get(id) ?? id, executable_name: "", total_secs: e.secs, sessions: e.n }))
-      .sort((a, b) => b.total_secs - a.total_secs);
-  });
+  today = computed<AppTotal[]>(() => (this.demo() ? this.analysis().today : this.realToday()));
   totalToday = computed(() => this.today().reduce((sum, a) => sum + a.total_secs, 0));
-  maxToday = computed(() => Math.max(1, ...this.today().map((a) => a.total_secs)));
 
   elapsed = computed(() => {
     const started = this.status().current_started_at;
@@ -415,174 +395,52 @@ export class WorkspaceEngineService {
     return n ? (this.idByName().get(n) ?? "name:" + n) : null;
   });
 
-  private appHourly = computed(() => {
-    const m = new Map<string, number[]>();
-    for (const s of this.sessions()) {
-      let v = m.get(s.app_id);
-      if (!v) m.set(s.app_id, (v = Array(24).fill(0)));
-      const vec = v;
-      eachHour(s, (_d, h, secs) => (vec[h] += secs));
-    }
-    return m;
+  /** Calculated by the backend (intelligence/analysis.rs). */
+  readonly analysis = signal<Analysis>({ hourly: {}, habits: [], heat: [], today: [], week: { days: [], total: 0, change: null, apps: [] } });
+  private loadAnalysis = effect(() => {
+    const sessions = this.sessions(); // run again when sessions change
+    const sample = this.demo()
+      ? sessions.map((s) => ({ app_id: s.app_id, name: s.name, start: Math.round(s.start), end: Math.round(s.end) }))
+      : null;
+    void invoke<Analysis>("usage_analysis", { sample })
+      .then((a) => this.analysis.set(a))
+      .catch(() => {});
   });
+  private appHourly = computed(() => new Map(Object.entries(this.analysis().hourly)));
+  habits = computed<Habit[]>(() => this.analysis().habits);
+  heatRows = computed<HeatCell[][]>(() =>
+    this.analysis().heat.map((row) => row.map((c) => ({ ...c, category: c.topApps.length ? categoryOf(c.topApps[0][0]) : null }))),
+  );
 
-  private transitions = computed(() => {
-    const list = [...this.sessions()].sort((a, b) => a.start - b.start);
-    const pairs = new Map<string, number>();
-    const totals = new Map<string, number>();
-    for (let i = 0; i < list.length; i++) {
-      const a = list[i];
-      totals.set(a.app_id, (totals.get(a.app_id) ?? 0) + 1);
-      const b = list[i + 1];
-      if (b && b.app_id !== a.app_id && b.start - a.end <= 5 * 60000) {
-        const k = a.app_id + SEP + b.app_id;
-        pairs.set(k, (pairs.get(k) ?? 0) + 1);
-      }
-    }
-    return { pairs, totals };
+  /** Scores and reasons come from the backend; here they are only joined to what is shown. */
+  private ranks = signal<{ id: string; confidence: number; reasons: Reason[] }[]>([]);
+  private rankRequest = 0;
+  private loadRanks = effect(() => {
+    this.analysis(); // rank again after each new analysis
+    const current = this.curId();
+    const args = {
+      workspaces: this.workspaces(),
+      rules: this.rules(),
+      current,
+      currentName: current ? (this.nameById().get(current) ?? null) : null,
+      hour: this.ctxHour(),
+      hourLabel: fmtHour(this.ctxHour()),
+    };
+    const request = ++this.rankRequest;
+    void invoke<{ id: string; confidence: number; reasons: Reason[] }[]>("rank_workspaces", args)
+      .then((r) => request === this.rankRequest && this.ranks.set(r))
+      .catch(() => {});
   });
-
-  /**
-   * Routines of two to five apps. Every strong step (B follows A within five minutes, seen at
-   * least three times and in at least 30% of A's sessions) is extended forward through the
-   * strongest step out of the app it ends on, so "VS Code, then Terminal, then Chrome" shows
-   * up as one routine and not as separate pairs. A routine inside a longer one is dropped.
-   */
-  habits = computed<Habit[]>(() => {
-    const { pairs, totals } = this.transitions();
-    const names = this.nameById();
-    const MAX_CHAIN = 5;
-
-    interface Edge { to: string; count: number; pct: number }
-    const out = new Map<string, Edge[]>();
-    for (const [key, count] of pairs) {
-      const [a, b] = key.split(SEP);
-      const total = totals.get(a) ?? 0;
-      const pct = total ? Math.round((100 * count) / total) : 0;
-      if (count >= 3 && pct >= 30) {
-        const list = out.get(a) ?? [];
-        list.push({ to: b, count, pct });
-        out.set(a, list);
-      }
-    }
-    for (const list of out.values()) list.sort((x, y) => y.count - x.count);
-
-    const chains: Habit[] = [];
-    for (const [first, list] of out) {
-      for (const start of list) {
-        const ids = [first, start.to];
-        let count = start.count;
-        let pct = start.pct;
-        while (ids.length < MAX_CHAIN) {
-          const next = (out.get(ids[ids.length - 1]) ?? []).find((e) => !ids.includes(e.to));
-          if (!next) break;
-          ids.push(next.to);
-          count = Math.min(count, next.count);
-          pct = Math.min(pct, next.pct);
-        }
-        chains.push({
-          key: ids.join(SEP),
-          apps: ids.map((id) => ({ id, name: names.get(id) ?? id })),
-          count,
-          total: totals.get(first) ?? 0,
-          pct,
-        });
-      }
-    }
-
-    // keep the longest version of each routine
-    const keys = chains.map((c) => SEP + c.key + SEP);
-    const kept = chains.filter((c, i) => !keys.some((k, j) => j !== i && k.length > keys[i].length && k.includes(keys[i])));
-    // the same apps in a loop (A, B, C and B, C, A) are one routine: keep its strongest order
-    const strength = (c: Habit) => c.pct * Math.log(c.count + 1);
-    const bySet = new Map<string, Habit>();
-    for (const c of kept) {
-      const setKey = c.apps.map((a) => a.id).sort().join(SEP);
-      const have = bySet.get(setKey);
-      if (!have || strength(c) > strength(have)) bySet.set(setKey, c);
-    }
-    return [...bySet.values()]
-      .sort((x, y) => y.pct * Math.log(y.count + 1) * (1 + 0.15 * (y.apps.length - 2)) - x.pct * Math.log(x.count + 1) * (1 + 0.15 * (x.apps.length - 2)))
-      .slice(0, 6);
-  });
-
-  heatRows = computed<HeatCell[][]>(() => {
-    const cells = Array.from({ length: 168 }, () => ({ secs: 0, apps: new Map<string, number>(), days: new Set<string>() }));
-    for (const s of this.sessions()) {
-      eachHour(s, (d, h, secs, key) => {
-        const c = cells[d * 24 + h];
-        c.secs += secs;
-        c.apps.set(s.name, (c.apps.get(s.name) ?? 0) + secs);
-        c.days.add(key);
-      });
-    }
-    const max = Math.max(1, ...cells.map((c) => c.secs));
-    const flat: HeatCell[] = cells.map((c, i) => {
-      const top = [...c.apps.entries()].sort((a, b) => b[1] - a[1]);
-      return {
-        day: Math.floor(i / 24),
-        hour: i % 24,
-        secs: c.secs,
-        days: c.days.size,
-        intensity: c.secs / max,
-        category: top.length ? categoryOf(top[0][0]) : null,
-        topApps: top.slice(0, 3),
-      };
-    });
-    return Array.from({ length: 7 }, (_, d) => flat.slice(d * 24, d * 24 + 24));
-  });
-
   private rankedAll = computed<Ranked[]>(() => {
-    const hour = this.ctxHour();
-    const hourly = this.appHourly();
-    const { pairs, totals } = this.transitions();
-    const cur = this.curId();
     const names = this.nameById();
     const appMap = new Map(this.apps().map((a) => [a.app_id, a]));
-    const rules = this.rules().filter((r) => r.enabled);
-
-    return this.workspaces()
-      .map((ws) => {
-        const reasons: Reason[] = [];
-        let score = 0;
-        const sum: number[] = Array(24).fill(0);
-        for (const id of ws.appIds) {
-          const v = hourly.get(id);
-          if (v) for (let h = 0; h < 24; h++) sum[h] += v[h];
-        }
-        const smooth = sum.map((_, h) => sum[h] + 0.5 * (sum[(h + 23) % 24] + sum[(h + 1) % 24]));
-        const peak = Math.max(...smooth);
-        if (peak > 0) {
-          const aff = smooth[hour] / peak;
-          score += 70 * aff;
-          if (aff >= 0.5) reasons.push({ icon: "clock", text: `Usually active around ${fmtHour(hour)}` });
-        }
-        if (cur && ws.appIds.includes(cur)) {
-          score += 20;
-          reasons.push({ icon: "app", text: `${names.get(cur) ?? "An app"} is in focus` });
-        } else if (cur) {
-          const base = totals.get(cur) ?? 0;
-          let best = 0;
-          if (base > 0) for (const id of ws.appIds) best = Math.max(best, (pairs.get(cur + SEP + id) ?? 0) / base);
-          if (best >= 0.25) {
-            score += 20 * best;
-            reasons.push({ icon: "link", text: `Often follows ${names.get(cur) ?? "this app"} (${Math.round(best * 100)}%)` });
-          }
-        }
-        for (const r of rules) {
-          if (r.workspaceId === ws.id && inWindow(hour, r.startHour, r.endHour)) {
-            score += r.boost;
-            reasons.push({ icon: "bolt", text: `Rule: ${r.name} (+${r.boost}%)` });
-          }
-        }
-        return {
-          ws,
-          confidence: ws.appIds.length ? Math.max(0, Math.min(99, Math.round(score))) : 0,
-          reasons: reasons.length ? reasons : [{ icon: "clock", text: peak > 0 ? "Not typical for this hour" : "Not enough history yet" }],
-          apps: ws.appIds.map((id) => appMap.get(id) ?? { app_id: id, name: names.get(id) ?? "Unknown app", exe: "" }),
-        };
-      })
-      .sort((a, b) => b.confidence - a.confidence);
+    const byId = new Map(this.workspaces().map((w) => [w.id, w]));
+    return this.ranks().flatMap(({ id, confidence, reasons }) => {
+      const ws = byId.get(id);
+      if (!ws) return [];
+      const apps = ws.appIds.map((a) => appMap.get(a) ?? { app_id: a, name: names.get(a) ?? "Unknown app", exe: "" });
+      return [{ ws, confidence, reasons, apps }];
+    });
   });
 
   visibleRanked = computed(() => {
@@ -1009,9 +867,11 @@ export class WorkspaceEngineService {
     this.mutateRules((l) => l.filter((r) => r.id !== id));
   }
   testRule(r: Rule): void {
-    const hit = inWindow(this.ctxHour(), r.startHour, r.endHour);
+    const hour = this.ctxHour();
     this.mutateRules((l) => l.map((x) => (x.id === r.id ? { ...x, tested: x.tested + 1 } : x)));
-    this.notify(hit ? `Matches ${fmtHour(this.ctxHour())}: adds ${r.boost}%` : `Doesn't match ${fmtHour(this.ctxHour())}, so no change`);
+    void invoke<boolean>("rule_matches", { hour, startHour: r.startHour, endHour: r.endHour }).then((hit) =>
+      this.notify(hit ? `Matches ${fmtHour(hour)}: adds ${r.boost}%` : `Doesn't match ${fmtHour(hour)}, so no change`),
+    );
   }
 
   private dayLabel(ms: number): string {
