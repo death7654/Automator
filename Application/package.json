@@ -1,6 +1,6 @@
 {
-  "name": "automator",
-  "version": "0.1.0",
+  "name": "personatrace",
+  "version": "1.0.1",
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
